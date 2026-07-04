@@ -26,7 +26,7 @@
     </parent>
     
     <groupId>org.apache.openwebbeans</groupId>
-    <artifactId>openwebbeans-impl-it</artifactId>
+    <artifactId>openwebbeans-impl-it-properties</artifactId>
     <version>@pom.version@</version>
   
     <dependencies>
