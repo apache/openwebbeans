@@ -39,6 +39,7 @@ import java.io.UnsupportedEncodingException;
 import java.security.Principal;
 import java.util.Collection;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -47,6 +48,7 @@ import java.util.Map;
  */
 public class MockServletRequest implements HttpServletRequest
 {
+    private final Map<String, Object> attributes = new HashMap<>();
 
     @Override
     public boolean authenticate(HttpServletResponse response) throws IOException, ServletException
@@ -231,13 +233,13 @@ public class MockServletRequest implements HttpServletRequest
     @Override
     public Object getAttribute(String name)
     {
-        return null;
+        return attributes.get(name);
     }
 
     @Override
     public Enumeration<String> getAttributeNames()
     {
-        return null;
+        return java.util.Collections.enumeration(attributes.keySet());
     }
 
     @Override
@@ -405,13 +407,20 @@ public class MockServletRequest implements HttpServletRequest
     @Override
     public void removeAttribute(String name)
     {
-
+        attributes.remove(name);
     }
 
     @Override
     public void setAttribute(String name, Object o)
     {
-
+        if (o == null)
+        {
+            removeAttribute(name);
+        }
+        else
+        {
+            attributes.put(name, o);
+        }
     }
 
     @Override

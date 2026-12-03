@@ -25,12 +25,15 @@ import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.spi.ContainerLifecycle;
 import org.apache.webbeans.spi.ContextsService;
 import org.apache.webbeans.util.WebBeansUtil;
+import org.apache.webbeans.web.context.WebContextsService;
 import org.apache.webbeans.web.util.ServletCompatibilityUtil;
 
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.context.spi.Context;
 import jakarta.servlet.ServletContainerInitializer;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.FilterRegistration;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
@@ -40,6 +43,7 @@ import jakarta.servlet.http.HttpSessionEvent;
 import jakarta.servlet.http.HttpSessionListener;
 
 import java.util.Set;
+import java.util.EnumSet;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -132,13 +136,17 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
     @Override
     public void contextDestroyed(ServletContextEvent event)
     {
-        if (lifeCycle != null)
+        try
         {
-            lifeCycle.stopApplication(event);
+            if (lifeCycle != null)
+            {
+                lifeCycle.stopApplication(event);
+            }
         }
-
-        // just to be sure that we didn't lazily create anything...
-        cleanupRequestThreadLocals();
+        finally
+        {
+            cleanupRequestThreadLocals();
+        }
     }
 
     @Override
@@ -149,16 +157,25 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
             logger.log(Level.FINE, "Destroying a request : [{0}]", event == null ? "null" : event.getServletRequest().getRemoteAddr());
         }
 
-        // clean up the EL caches after each request
-        ELContextStore elStore = ELContextStore.getInstance(false);
-        if (elStore != null)
+        try
         {
-            elStore.destroyELContextStore();
+            this.lifeCycle.getContextService().endContext(RequestScoped.class, event);
         }
-
-        this.lifeCycle.getContextService().endContext(RequestScoped.class, event);
-
-        this.cleanupRequestThreadLocals();
+        finally
+        {
+            try
+            {
+                final ELContextStore elStore = ELContextStore.getInstance(false);
+                if (elStore != null)
+                {
+                    elStore.destroyELContextStore();
+                }
+            }
+            finally
+            {
+                this.cleanupRequestThreadLocals();
+            }
+        }
     }
 
 
@@ -171,11 +188,16 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
         }
         boolean mustDestroy = ensureRequestScope();
 
-        this.lifeCycle.getContextService().endContext(SessionScoped.class, event.getSession());
-
-        if (mustDestroy)
+        try
         {
-            requestDestroyed(null);
+            this.lifeCycle.getContextService().endContext(SessionScoped.class, event.getSession());
+        }
+        finally
+        {
+            if (mustDestroy)
+            {
+                requestDestroyed(null);
+            }
         }
     }
 
@@ -185,17 +207,17 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
      */
     private void doStart(final ServletContextEvent event)
     {
-        if (event.getServletContext().getAttribute(getClass().getName()) != null)
+        this.lifeCycle = webBeansContext.getService(ContainerLifecycle.class);
+        if (event.getServletContext().getAttribute(WebBeansConfigurationListener.class.getName()) != null)
         {
             return;
         }
 
-        this.lifeCycle = webBeansContext.getService(ContainerLifecycle.class);
-
         try
         {
             this.lifeCycle.startApplication(event);
-            event.getServletContext().setAttribute(getClass().getName(), true);
+            registerRequestContextFilter(event.getServletContext());
+            event.getServletContext().setAttribute(WebBeansConfigurationListener.class.getName(), true);
         }
         catch (Exception e)
         {
@@ -204,6 +226,28 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
                             OWBLogConst.ERROR_0018,
                             ServletCompatibilityUtil.getServletInfo(event.getServletContext())));
             WebBeansUtil.throwRuntimeExceptions(e);
+        }
+    }
+
+    private void registerRequestContextFilter(final ServletContext servletContext)
+    {
+        if (!(contextsService instanceof WebContextsService))
+        {
+            return;
+        }
+        final String name = WebBeansRequestContextFilter.class.getName();
+        if (servletContext.getFilterRegistration(name) == null)
+        {
+            final WebBeansRequestContextFilter filter = new WebBeansRequestContextFilter((WebContextsService) contextsService);
+            final FilterRegistration.Dynamic registration = servletContext.addFilter(name,
+                    filter);
+            if (registration == null)
+            {
+                throw new IllegalStateException("Unable to register " + name);
+            }
+            registration.setAsyncSupported(true);
+            registration.addMappingForUrlPatterns(EnumSet.allOf(DispatcherType.class), false, "/*");
+            servletContext.addListener(filter);
         }
     }
 
@@ -253,8 +297,8 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
             }
             
             final WebBeansConfigurationListener listener = new WebBeansConfigurationListener();
-            listener.doStart(new ServletContextEvent(servletContext));
             servletContext.addListener(listener);
+            listener.doStart(new ServletContextEvent(servletContext));
         }
     }
 }
