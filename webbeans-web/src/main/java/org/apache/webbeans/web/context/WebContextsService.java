@@ -28,7 +28,6 @@ import org.apache.webbeans.context.AbstractContextsService;
 import org.apache.webbeans.context.ApplicationContext;
 import org.apache.webbeans.context.ConversationContext;
 import org.apache.webbeans.context.DependentContext;
-import org.apache.webbeans.context.RequestContext;
 import org.apache.webbeans.context.SessionContext;
 import org.apache.webbeans.context.SingletonContext;
 import org.apache.webbeans.conversation.ConversationManager;
@@ -46,12 +45,15 @@ import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.context.spi.Context;
 import jakarta.inject.Singleton;
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestEvent;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.lang.annotation.Annotation;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
@@ -80,14 +82,79 @@ public class WebContextsService extends AbstractContextsService
 
     protected SingletonContext singletonContext;
 
-    /**Current request context*/
-    protected ThreadLocal<ServletRequestContext> requestContexts;
+    /** One association per thread; the contexts themselves belong to the servlet request. */
+    private final ThreadLocal<RequestBinding> currentBinding = new ThreadLocal<>();
 
-    /**Current session context*/
-    protected ThreadLocal<SessionContext> sessionContexts;
+    // A cross-context dispatch can expose the same request to several OWB applications.
+    private final String requestStateAttribute = WebContextsService.class.getName() + '.' + UUID.randomUUID();
 
-    /**Current conversation context*/
-    protected ThreadLocal<ConversationContext> conversationContexts;
+    private static final class ContextState
+    {
+        private volatile ServletRequestContext requestContext;
+        private volatile SessionContext sessionContext;
+        private volatile ConversationContext conversationContext;
+        private final AtomicBoolean destroyed = new AtomicBoolean();
+    }
+
+    /**
+     * A dispatch-thread association. Closing it releases thread-owned caches, not beans.
+     * Instances must be closed on the thread which opened them, in reverse order.
+     */
+    public final class RequestBinding implements AutoCloseable
+    {
+        private final ContextState state;
+        private final RequestBinding previous;
+        private final boolean dispatch;
+        private boolean closed;
+
+        private RequestBinding(final ContextState state, final RequestBinding previous, final boolean dispatch)
+        {
+            this.state = state;
+            this.previous = previous;
+            this.dispatch = dispatch;
+        }
+
+        @Override
+        public void close()
+        {
+            if (closed)
+            {
+                return;
+            }
+            closed = true;
+            if (state == null)
+            {
+                return;
+            }
+
+            final boolean nested = previous != null && previous.dispatch && previous.state == state;
+            try
+            {
+                if (!nested)
+                {
+                    clearThreadCaches();
+                }
+            }
+            finally
+            {
+                currentBinding.remove();
+                RequestBinding enclosing = previous;
+                if (enclosing != null && !enclosing.dispatch && enclosing.state == state)
+                {
+                    // requestInitialized can run inside an enclosing dispatch.
+                    enclosing = enclosing.previous;
+                    if (enclosing != null && !enclosing.dispatch)
+                    {
+                        enclosing = null;
+                    }
+                }
+                if (enclosing != null && (nested || enclosing.state != state) && !enclosing.state.destroyed.get())
+                {
+                    currentBinding.set(enclosing);
+                }
+            }
+        }
+    }
     
     /**Current dependent context*/
     protected DependentContext dependentContext;
@@ -109,10 +176,6 @@ public class WebContextsService extends AbstractContextsService
 
         applicationContext = new ApplicationContext();
         applicationContext.setActive(true);
-
-        requestContexts = new ThreadLocal<>();
-        sessionContexts = new ThreadLocal<>();
-        conversationContexts = new ThreadLocal<>();
 
         //Dependent context is always active
         dependentContext = new DependentContext();
@@ -146,10 +209,88 @@ public class WebContextsService extends AbstractContextsService
      */
     public void removeThreadLocals()
     {
-        requestContexts.remove();
-        sessionContexts.remove();
-        conversationContexts.remove();
-        RequestScopedBeanInterceptorHandler.removeThreadLocals();
+        try
+        {
+            clearThreadCaches();
+        }
+        finally
+        {
+            currentBinding.remove();
+        }
+    }
+
+    private void clearThreadCaches()
+    {
+        try
+        {
+            final ELContextStore store = ELContextStore.getInstance(false);
+            if (store != null)
+            {
+                store.destroyELContextStore();
+            }
+        }
+        finally
+        {
+            RequestScopedBeanInterceptorHandler.removeThreadLocals();
+            SessionScopedBeanInterceptorHandler.removeThreadLocals();
+        }
+    }
+
+    /**
+     * Associate the retained request state for one filter-chain invocation.
+     * No lifecycle event is fired and no state is copied between threads.
+     * This does not propagate CDI contexts into application-created tasks.
+     */
+    public RequestBinding bindRequest(final ServletRequest request)
+    {
+        final ContextState state = (ContextState) request.getAttribute(requestStateAttribute);
+        if (state == null || state.destroyed.get())
+        {
+            // The legacy lifecycle filter or a custom integration can own this request.
+            return new RequestBinding(null, null, true);
+        }
+        final RequestBinding previous = currentBinding.get();
+        if (previous != null && previous.state != state)
+        {
+            clearThreadCaches();
+        }
+        final RequestBinding binding = new RequestBinding(state, previous, true);
+        currentBinding.set(binding);
+        return binding;
+    }
+
+    /**
+     * Restore the association before request-destruction listeners run.
+     * The lifecycle owner must subsequently end the request and remove thread locals.
+     */
+    public void associateRequest(final ServletRequest request)
+    {
+        final ContextState state = (ContextState) request.getAttribute(requestStateAttribute);
+        if (state != null && !state.destroyed.get())
+        {
+            final RequestBinding previous = currentBinding.get();
+            if (previous == null || previous.state != state)
+            {
+                clearThreadCaches();
+                currentBinding.set(new RequestBinding(state, previous, false));
+            }
+        }
+    }
+
+    private ContextState getState(final boolean create)
+    {
+        final RequestBinding binding = currentBinding.get();
+        if (binding != null)
+        {
+            return binding.state;
+        }
+        if (!create)
+        {
+            return null;
+        }
+        final ContextState state = new ContextState();
+        currentBinding.set(new RequestBinding(state, null, false));
+        return state;
     }
 
 
@@ -172,28 +313,37 @@ public class WebContextsService extends AbstractContextsService
     @Override
     public void destroy(Object destroyObject)
     {
-        RequestContext requestCtx = requestContexts.get();
-        if (requestCtx != null)
+        final ContextState state = getState(false);
+        try
         {
-            requestCtx.destroy();
-            requestContexts.set(null);
-            requestContexts.remove();
+            if (state != null)
+            {
+                try
+                {
+                    if (state.requestContext != null)
+                    {
+                        state.requestContext.destroy();
+                    }
+                    if (state.sessionContext != null)
+                    {
+                        state.sessionContext.destroy();
+                    }
+                    if (state.conversationContext != null)
+                    {
+                        state.conversationContext.destroy();
+                    }
+                }
+                finally
+                {
+                    state.requestContext = null;
+                    state.sessionContext = null;
+                    state.conversationContext = null;
+                }
+            }
         }
-
-        SessionContext sessionCtx = sessionContexts.get();
-        if (sessionCtx != null)
+        finally
         {
-            sessionCtx.destroy();
-            sessionContexts.set(null);
-            sessionContexts.remove();
-        }
-
-        ConversationContext conversationCtx = conversationContexts.get();
-        if (conversationCtx != null)
-        {
-            conversationCtx.destroy();
-            conversationContexts.set(null);
-            conversationContexts.remove();
+            removeThreadLocals();
         }
 
         if (singletonContext != null)
@@ -263,6 +413,11 @@ public class WebContextsService extends AbstractContextsService
             return getSessionContext(createIfNotExists);
         }
 
+        if (scopeType.equals(ConversationScoped.class))
+        {
+            return getConversationContext(createIfNotExists, false);
+        }
+
         return getCurrentContext(scopeType);
     }
 
@@ -287,7 +442,7 @@ public class WebContextsService extends AbstractContextsService
         }
         else if(scopeType.equals(ConversationScoped.class))
         {
-            return getConversationContext(false, false);
+            return getConversationContext(true, false);
         }
         else if(scopeType.equals(Dependent.class))
         {
@@ -344,35 +499,74 @@ public class WebContextsService extends AbstractContextsService
      * Initialize requext context with the given request object.
      * @param startupObject http servlet request event or system specific payload
      */
-    protected void initRequestContext(Object startupObject )
+    protected void initRequestContext(final Object startupObject)
     {
-        
-        ServletRequestContext requestContext = new ServletRequestContext();
-        requestContext.setActive(true);
-
-        requestContexts.set(requestContext);// set thread local
-
-        Object payload = null;
-
-        if(startupObject instanceof ServletRequestEvent)
+        final ServletRequest servletRequest = startupObject instanceof ServletRequestEvent
+                ? ((ServletRequestEvent) startupObject).getServletRequest() : null;
+        final RequestBinding previous = currentBinding.get();
+        if (servletRequest != null)
         {
-            HttpServletRequest request = (HttpServletRequest) ((ServletRequestEvent) startupObject).getServletRequest();
-            requestContext.setServletRequest(request);
-            
-            if (request != null)
+            final ContextState existing = (ContextState) servletRequest.getAttribute(requestStateAttribute);
+            if (existing != null)
             {
-                payload = request;
-
-                if (shouldEagerlyInitializeSession(request))
+                if (!existing.destroyed.get() && (previous == null || previous.state != existing))
                 {
-                    request.getSession(true);
+                    clearThreadCaches();
+                    currentBinding.set(new RequestBinding(existing, previous, false));
                 }
+                return;
             }
         }
-        if (shouldFireRequestLifecycleEvents())
+        final ServletRequestContext requestContext = new ServletRequestContext();
+        requestContext.setActive(true);
+        final ContextState state = servletRequest != null || previous == null ? new ContextState() : previous.state;
+        if (previous != null && previous.state != state)
         {
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload != null ? payload : new Object(), InitializedLiteral.INSTANCE_REQUEST_SCOPED);
+            clearThreadCaches();
+        }
+        currentBinding.set(new RequestBinding(state, previous, false));
+        state.destroyed.set(false);
+        state.requestContext = requestContext;
+        try
+        {
+            if (servletRequest != null)
+            {
+                servletRequest.setAttribute(requestStateAttribute, state);
+                if (servletRequest instanceof HttpServletRequest)
+                {
+                    final HttpServletRequest request = (HttpServletRequest) servletRequest;
+                    requestContext.setServletRequest(request);
+                    if (shouldEagerlyInitializeSession(request))
+                    {
+                        request.getSession(true);
+                    }
+                }
+            }
+            if (shouldFireRequestLifecycleEvents())
+            {
+                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        servletRequest != null ? servletRequest : new Object(), InitializedLiteral.INSTANCE_REQUEST_SCOPED);
+            }
+        }
+        catch (final RuntimeException | Error failure)
+        {
+            try
+            {
+                destroyRequestContext(startupObject);
+            }
+            catch (final RuntimeException | Error cleanupFailure)
+            {
+                failure.addSuppressed(cleanupFailure);
+            }
+            finally
+            {
+                removeThreadLocals();
+                if (previous != null && previous.dispatch && previous.state != state)
+                {
+                    currentBinding.set(previous);
+                }
+            }
+            throw failure;
         }
     }
 
@@ -393,81 +587,125 @@ public class WebContextsService extends AbstractContextsService
      */
     protected void destroyRequestContext(Object endObject)
     {
-        //Get context
-        ServletRequestContext context = getRequestContext(false);
-
-        if (context == null)
+        final ServletRequest request = endObject instanceof ServletRequestEvent
+                ? ((ServletRequestEvent) endObject).getServletRequest() : null;
+        final RequestBinding previous = currentBinding.get();
+        final ContextState state = request == null ? (previous == null ? null : previous.state)
+                : (ContextState) request.getAttribute(requestStateAttribute);
+        if (state == null || !state.destroyed.compareAndSet(false, true))
         {
             return;
         }
 
-            // cleanup open conversations first
-        if (supportsConversation)
+        if (previous != null && previous.state != state)
         {
-            destroyOutdatedConversations(conversationContexts.get());
+            clearThreadCaches();
         }
-
-        if (context.getPropagatedSessionContext() != null)
+        currentBinding.set(new RequestBinding(state, previous, false));
+        try
         {
-            SessionContext sessionContext = context.getPropagatedSessionContext();
-
-            Object payload = null;
-            if (context.getServletRequest() != null)
+            final ServletRequestContext context = state.requestContext;
+            if (context != null)
             {
-                payload = context.getHttpSession();
-                if (payload == null)
+                destroyRequestContext(state, endObject);
+            }
+        }
+        finally
+        {
+            state.requestContext = null;
+            try
+            {
+                try
                 {
-                    // in tomcat it will be null if invalidate was called
-                    payload = context.getServletRequest().getSession(false);
+                    if (request != null)
+                    {
+                        request.removeAttribute(requestStateAttribute);
+                    }
+                }
+                finally
+                {
+                    clearThreadCaches();
                 }
             }
-
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload != null ? payload : new Object(), BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED);
-
-            sessionContext.destroy();
-
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload != null ? payload : new Object(), DestroyedLiteral.INSTANCE_SESSION_SCOPED);
-
-        }
-
-        Object payload = null;
-        if (shouldFireRequestLifecycleEvents())
-        {
-            if (endObject != null && endObject instanceof ServletRequestEvent)
+            finally
             {
-                payload = ((ServletRequestEvent) endObject).getServletRequest();
+                currentBinding.remove();
+                if (previous != null)
+                {
+                    currentBinding.set(previous);
+                }
             }
-
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                    payload != null ? payload : new Object(), BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
-
         }
+    }
 
-
-        context.destroy();
-
-        // clean up the EL caches after each request
-        ELContextStore elStore = ELContextStore.getInstance(false);
-        if (elStore != null)
+    private void destroyRequestContext(final ContextState state, final Object endObject)
+    {
+        final ServletRequestContext context = state.requestContext;
+        final Object payload = endObject instanceof ServletRequestEvent
+                ? ((ServletRequestEvent) endObject).getServletRequest() : new Object();
+        final boolean fireEvents = shouldFireRequestLifecycleEvents();
+        try
         {
-            elStore.destroyELContextStore();
+            if (supportsConversation)
+            {
+                destroyOutdatedConversations(state.conversationContext);
+            }
+            destroyPropagatedSessionContext(context);
+            if (fireEvents)
+            {
+                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        payload, BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+            }
         }
+        finally
+        {
+            try
+            {
+                context.destroy();
+            }
+            finally
+            {
+                if (fireEvents)
+                {
+                    webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                            payload, DestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                }
+            }
+        }
+    }
 
-        if (shouldFireRequestLifecycleEvents())
+    private void destroyPropagatedSessionContext(final ServletRequestContext context)
+    {
+        final SessionContext sessionContext = context.getPropagatedSessionContext();
+        if (sessionContext == null)
+        {
+            return;
+        }
+        Object payload = null;
+        if (context.getServletRequest() != null)
+        {
+            payload = context.getHttpSession();
+            if (payload == null)
+            {
+                // In Tomcat this can be null after invalidate().
+                payload = context.getServletRequest().getSession(false);
+            }
+        }
+        if (payload == null)
+        {
+            payload = new Object();
+        }
+        try
         {
             webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload != null ? payload : new Object(), DestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                    payload, BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED);
         }
-
-        // clean the proxy cache ThreadLocals
-        RequestScopedBeanInterceptorHandler.removeThreadLocals();
-        SessionScopedBeanInterceptorHandler.removeThreadLocals();
-
-        //Clear thread locals
-        requestContexts.set(null);
-        requestContexts.remove();
+        finally
+        {
+            sessionContext.destroy();
+        }
+        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                payload, DestroyedLiteral.INSTANCE_SESSION_SCOPED);
     }
 
 
@@ -483,6 +721,7 @@ public class WebContextsService extends AbstractContextsService
 
         if (session != null)
         {
+            final ContextState state = getState(true);
             // we need to get it latest here to make sure we work on the same instance
             currentSessionContext = (SessionContext) session.getAttribute(OWB_SESSION_CONTEXT_ATTRIBUTE_NAME);
 
@@ -500,7 +739,7 @@ public class WebContextsService extends AbstractContextsService
                         // init context before fire @Initialized(SessionScoped)
                         // so that SessionScoped beans are already available inside the observer
                         session.setAttribute(OWB_SESSION_CONTEXT_ATTRIBUTE_NAME, currentSessionContext);
-                        sessionContexts.set(currentSessionContext);
+                        state.sessionContext = currentSessionContext;
                         
                         webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
                             session, InitializedLiteral.INSTANCE_SESSION_SCOPED);
@@ -515,7 +754,7 @@ public class WebContextsService extends AbstractContextsService
                 currentSessionContext.setActive(true);
 
                 //Set thread local
-                sessionContexts.set(currentSessionContext);
+                state.sessionContext = currentSessionContext;
             }
         }
     }
@@ -528,7 +767,8 @@ public class WebContextsService extends AbstractContextsService
     protected void destroySessionContext(Object endObject)
     {
         // Get current session context from ThreadLocal
-        SessionContext context = sessionContexts.get();
+        ContextState state = getState(false);
+        SessionContext context = state == null ? null : state.sessionContext;
         HttpSession session = null;
 
         // whether the session is destroyed because it is expired
@@ -545,8 +785,13 @@ public class WebContextsService extends AbstractContextsService
                 }
 
                 // init in this case only attaches the existing session to the ThreadLocal
+                if (state == null)
+                {
+                    state = new ContextState();
+                    currentBinding.set(new RequestBinding(state, null, false));
+                }
                 initSessionContext(session);
-                context = sessionContexts.get();
+                context = state.sessionContext;
             }
         }
 
@@ -570,8 +815,7 @@ public class WebContextsService extends AbstractContextsService
                     session != null ? session : new Object(), DestroyedLiteral.INSTANCE_SESSION_SCOPED);
 
                 // Clear thread locals
-                sessionContexts.set(null);
-                sessionContexts.remove();
+                state.sessionContext = null;
             }
             else
             {
@@ -700,17 +944,17 @@ public class WebContextsService extends AbstractContextsService
      */
     protected void initConversationContext(Object startObject)
     {
-        if (conversationContexts.get() != null)
+        final ContextState state = getState(startObject instanceof ConversationContext);
+        if (state == null || state.conversationContext != null)
         {
             return;
         }
 
         if (startObject instanceof ConversationContext)
         {
-            //X TODO check if this branch is still needed
             ConversationContext context = (ConversationContext) startObject;
             context.setActive(true);
-            conversationContexts.set(context);
+            state.conversationContext = context;
         }
     }
 
@@ -719,22 +963,23 @@ public class WebContextsService extends AbstractContextsService
      */
     protected void destroyConversationContext()
     {
-        if (conversationContexts.get() == null)
+        final ContextState state = getState(false);
+        if (state == null || state.conversationContext == null)
         {
             return;
         }
 
-        ConversationContext context = getConversationContext(false, true);
-
-        if (context != null)
+        final ConversationContext context = state.conversationContext;
+        try
         {
             context.destroy();
             webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
                 new Object(), DestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
         }
-
-        conversationContexts.set(null);
-        conversationContexts.remove();
+        finally
+        {
+            state.conversationContext = null;
+        }
     }
 
     
@@ -744,13 +989,16 @@ public class WebContextsService extends AbstractContextsService
      */
     public ServletRequestContext getRequestContext(boolean create)
     {
-        ServletRequestContext requestContext = requestContexts.get();
-        if (requestContext == null && create)
+        final ContextState state = getState(create);
+        if (state == null)
+        {
+            return null;
+        }
+        if (state.requestContext == null && create)
         {
             initRequestContext(null);
-            requestContext = requestContexts.get();
         }
-        return requestContext;
+        return state.requestContext;
     }
 
     /**
@@ -761,14 +1009,16 @@ public class WebContextsService extends AbstractContextsService
      */
     public SessionContext getSessionContext(boolean forceCreate)
     {
-        SessionContext context = sessionContexts.get();
-        if (null == context && forceCreate)
+        final ContextState state = getState(false);
+        if (state == null)
         {
-            lazyStartSessionContext(true);
-            context = sessionContexts.get();
+            return null;
         }
-
-        return context;
+        if (state.sessionContext == null && forceCreate)
+        {
+            lazyStartSessionContext(true, state);
+        }
+        return state.sessionContext;
     }
 
     /**
@@ -777,15 +1027,20 @@ public class WebContextsService extends AbstractContextsService
      */
     public ConversationContext getConversationContext(boolean create, boolean ignoreProblems)
     {
-        ConversationContext conversationContext = conversationContexts.get();
-        if (conversationContext == null)
+        final ContextState state = getState(false);
+        if (state == null)
+        {
+            return null;
+        }
+        ConversationContext conversationContext = state.conversationContext;
+        if (conversationContext == null && create)
         {
             SessionContext sessionContext = getSessionContext(true);
 
             if (sessionContext != null)
             {
                 conversationContext = conversationManager.getConversationContext(sessionContext);
-                conversationContexts.set(conversationContext);
+                state.conversationContext = conversationContext;
 
                 if (conversationContext.getConversation().isTransient())
                 {
@@ -813,7 +1068,7 @@ public class WebContextsService extends AbstractContextsService
      * we will
      * @param createSession if {@code false} then we will only create a SessionContext if a HttpSession already exists
      */
-    private void lazyStartSessionContext(boolean createSession)
+    private void lazyStartSessionContext(final boolean createSession, final ContextState state)
     {
 
         if (logger.isLoggable(Level.FINE))
@@ -821,7 +1076,7 @@ public class WebContextsService extends AbstractContextsService
             logger.log(Level.FINE, ">lazyStartSessionContext");
         }
 
-        ServletRequestContext requestContext = getRequestContext(false);
+        ServletRequestContext requestContext = state.requestContext;
         if (requestContext == null)
         {
             if (createSession)
