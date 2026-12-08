@@ -167,7 +167,11 @@ public class InterceptorResolutionService
 
             calculateCdiMethodDecorators(methodInterceptorInfo, decorators, annotatedMethod, failOnFinal);
 
-            if (methodInterceptorInfo.isEmpty() && (selfInterceptorBean == null || !selfInterceptorBean.isAroundInvoke()))
+            // a final method cannot be overridden by the interceptor subclass, so the bean's own
+            // @AroundInvoke method does not apply to it (unless final methods must fail anyway)
+            boolean selfIntercepted = selfInterceptorBean != null && selfInterceptorBean.isAroundInvoke()
+                    && !isUnproxyable(annotatedMethod, failOnFinal);
+            if (methodInterceptorInfo.isEmpty() && !selfIntercepted)
             {
                 nonInterceptedMethods.add(annotatedMethod.getJavaMember());
                 continue;
