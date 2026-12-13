@@ -157,9 +157,17 @@ public class WebBeansConfigurationListener implements ServletContextListener, Se
             logger.log(Level.FINE, "Destroying a request : [{0}]", event == null ? "null" : event.getServletRequest().getRemoteAddr());
         }
 
+        final ContextsService service = this.lifeCycle.getContextService();
+        if (service instanceof WebContextsService)
+        {
+            // The context service clears the ending request's caches before restoring any enclosing request.
+            service.endContext(RequestScoped.class, event);
+            return;
+        }
+
         try
         {
-            this.lifeCycle.getContextService().endContext(RequestScoped.class, event);
+            service.endContext(RequestScoped.class, event);
         }
         finally
         {

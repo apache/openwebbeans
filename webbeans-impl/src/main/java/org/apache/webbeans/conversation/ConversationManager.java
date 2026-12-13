@@ -105,6 +105,11 @@ public class ConversationManager
                             problem =  new BusyConversationException("Propogated conversation with cid=" +
                                     conversationContext.getConversation().getId() +
                                     " is used by other request. It creates a new transient conversation");
+                            if (conversationContext.getConversation().getRequestOwner() != null)
+                            {
+                                // The owning request keeps the long-running context; only the contender sees the error.
+                                break;
+                            }
                             conversationContext.getConversation().setProblemDuringCreation(problem);
                         }
                         else
@@ -118,8 +123,11 @@ public class ConversationManager
                 }
             }
 
-            problem = new NonexistentConversationException("Propogated conversation with cid=" + conversationId +
-                " cannot be restored. Will create a new transient conversation.");
+            if (problem == null)
+            {
+                problem = new NonexistentConversationException("Propogated conversation with cid=" + conversationId +
+                    " cannot be restored. Will create a new transient conversation.");
+            }
         }
 
         ConversationContext conversationContext = new ConversationContext(webBeansContext);
@@ -187,6 +195,10 @@ public class ConversationManager
 
     public boolean conversationTimedOut(ConversationImpl conv)
     {
+        if (conv.isInUseByRequest())
+        {
+            return false;
+        }
         long timeout;
         try
         {

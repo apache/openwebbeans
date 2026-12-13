@@ -90,10 +90,17 @@ public class WebContextsService extends AbstractContextsService
 
     private static final class ContextState
     {
+        // A conversation in the session must not retain the request or its contexts.
+        private final Object conversationOwner;
         private volatile ServletRequestContext requestContext;
         private volatile SessionContext sessionContext;
         private volatile ConversationContext conversationContext;
         private final AtomicBoolean destroyed = new AtomicBoolean();
+
+        private ContextState(final boolean servletRequest)
+        {
+            conversationOwner = servletRequest ? new Object() : null;
+        }
     }
 
     /**
@@ -122,12 +129,12 @@ public class WebContextsService extends AbstractContextsService
                 return;
             }
             closed = true;
-            if (state == null)
+            if (state == null || (state.destroyed.get() && currentBinding.get() != this))
             {
                 return;
             }
 
-            final boolean nested = previous != null && previous.dispatch && previous.state == state;
+            final boolean nested = previous != null && previous.dispatch && previous.state == state && !state.destroyed.get();
             try
             {
                 if (!nested)
@@ -137,25 +144,27 @@ public class WebContextsService extends AbstractContextsService
             }
             finally
             {
-                currentBinding.remove();
-                RequestBinding enclosing = previous;
-                if (enclosing != null && !enclosing.dispatch && enclosing.state == state)
-                {
-                    // requestInitialized can run inside an enclosing dispatch.
-                    enclosing = enclosing.previous;
-                    if (enclosing != null && !enclosing.dispatch)
-                    {
-                        enclosing = null;
-                    }
-                }
-                if (enclosing != null && (nested || enclosing.state != state) && !enclosing.state.destroyed.get())
-                {
-                    currentBinding.set(enclosing);
-                }
+                restoreBinding(previous, nested ? null : state);
             }
         }
     }
     
+    private void restoreBinding(RequestBinding enclosing, final ContextState excluded)
+    {
+        while (enclosing != null && (enclosing.closed || enclosing.state == excluded || enclosing.state.destroyed.get()))
+        {
+            enclosing = enclosing.previous;
+        }
+        if (enclosing == null)
+        {
+            currentBinding.remove();
+        }
+        else
+        {
+            currentBinding.set(enclosing);
+        }
+    }
+
     /**Current dependent context*/
     protected DependentContext dependentContext;
 
@@ -288,7 +297,7 @@ public class WebContextsService extends AbstractContextsService
         {
             return null;
         }
-        final ContextState state = new ContextState();
+        final ContextState state = new ContextState(false);
         currentBinding.set(new RequestBinding(state, null, false));
         return state;
     }
@@ -519,7 +528,8 @@ public class WebContextsService extends AbstractContextsService
         }
         final ServletRequestContext requestContext = new ServletRequestContext();
         requestContext.setActive(true);
-        final ContextState state = servletRequest != null || previous == null ? new ContextState() : previous.state;
+        final ContextState state = servletRequest != null || previous == null
+                ? new ContextState(servletRequest != null) : previous.state;
         if (previous != null && previous.state != state)
         {
             clearThreadCaches();
@@ -557,14 +567,6 @@ public class WebContextsService extends AbstractContextsService
             catch (final RuntimeException | Error cleanupFailure)
             {
                 failure.addSuppressed(cleanupFailure);
-            }
-            finally
-            {
-                removeThreadLocals();
-                if (previous != null && previous.dispatch && previous.state != state)
-                {
-                    currentBinding.set(previous);
-                }
             }
             throw failure;
         }
@@ -612,27 +614,35 @@ public class WebContextsService extends AbstractContextsService
         }
         finally
         {
-            state.requestContext = null;
             try
             {
-                try
+                if (state.conversationContext != null && state.conversationOwner != null)
                 {
-                    if (request != null)
-                    {
-                        request.removeAttribute(requestStateAttribute);
-                    }
-                }
-                finally
-                {
-                    clearThreadCaches();
+                    state.conversationContext.getConversation().releaseRequest(state.conversationOwner);
                 }
             }
             finally
             {
-                currentBinding.remove();
-                if (previous != null)
+                state.requestContext = null;
+                state.conversationContext = null;
+                state.sessionContext = null;
+                try
                 {
-                    currentBinding.set(previous);
+                    try
+                    {
+                        if (request != null)
+                        {
+                            request.removeAttribute(requestStateAttribute);
+                        }
+                    }
+                    finally
+                    {
+                        clearThreadCaches();
+                    }
+                }
+                finally
+                {
+                    restoreBinding(previous, state);
                 }
             }
         }
@@ -787,8 +797,7 @@ public class WebContextsService extends AbstractContextsService
                 // init in this case only attaches the existing session to the ThreadLocal
                 if (state == null)
                 {
-                    state = new ContextState();
-                    currentBinding.set(new RequestBinding(state, null, false));
+                    state = getState(true);
                 }
                 initSessionContext(session);
                 context = state.sessionContext;
@@ -978,8 +987,19 @@ public class WebContextsService extends AbstractContextsService
         }
         finally
         {
+            if (state.conversationOwner != null)
+            {
+                context.getConversation().releaseRequest(state.conversationOwner);
+            }
             state.conversationContext = null;
         }
+    }
+
+    @Override
+    public Object getConversationRequestOwner()
+    {
+        final ContextState state = getState(false);
+        return state == null ? null : state.conversationOwner;
     }
 
     

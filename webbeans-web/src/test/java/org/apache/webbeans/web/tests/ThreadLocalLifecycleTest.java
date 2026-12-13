@@ -30,7 +30,9 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.BeforeDestroyed;
+import jakarta.enterprise.context.BusyConversationException;
 import jakarta.enterprise.context.ContextNotActiveException;
+import jakarta.enterprise.context.Conversation;
 import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.context.ConversationScoped;
@@ -45,8 +47,10 @@ import org.apache.webbeans.servlet.WebBeansConfigurationListener;
 import org.apache.webbeans.servlet.WebBeansRequestContextFilter;
 import org.apache.webbeans.spi.ContainerLifecycle;
 import org.apache.webbeans.spi.ContextsService;
+import org.apache.webbeans.spi.ConversationService;
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.apache.webbeans.web.context.WebContextsService;
+import org.apache.webbeans.web.context.WebConversationService;
 import org.apache.webbeans.web.lifecycle.test.MockServletContext;
 import org.junit.Test;
 
@@ -113,6 +117,86 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
             }).get(10, TimeUnit.SECONDS);
             workerA.submit(() -> assertDetached(service, snapshot)).get(10, TimeUnit.SECONDS);
             workerB.submit(() -> assertDetached(service, snapshot)).get(10, TimeUnit.SECONDS);
+        }
+        finally
+        {
+            stop(workerA);
+            stop(workerB);
+        }
+    }
+
+    @Test
+    public void longRunningConversationStaysWithTheRequestUntilCompletion() throws Exception
+    {
+        addService(ConversationService.class, WebConversationService.class);
+        final WebContextsService service = startWebContainer();
+        final WebBeansRequestContextFilter filter = new WebBeansRequestContextFilter(service);
+        final WebBeansConfigurationListener listener = new LifecycleListener(getLifecycle());
+        final MockServletContext servletContext = new MockServletContext();
+        final AttributeRequest first = new AttributeRequest();
+        final AttributeRequest contender = new AttributeRequest();
+        contender.session = first.session;
+        contender.cid = "conversation";
+        final AttributeRequest next = new AttributeRequest();
+        next.session = first.session;
+        next.cid = contender.cid;
+        final ServletRequestEvent firstEvent = new ServletRequestEvent(servletContext, first);
+        final ServletRequestEvent contenderEvent = new ServletRequestEvent(servletContext, contender);
+        final ServletRequestEvent nextEvent = new ServletRequestEvent(servletContext, next);
+        final ExecutorService workerA = Executors.newSingleThreadExecutor();
+        final ExecutorService workerB = Executors.newSingleThreadExecutor();
+        final AtomicReference<ConversationBean> existing = new AtomicReference<>();
+        try
+        {
+            workerA.submit(() ->
+            {
+                listener.requestInitialized(firstEvent);
+                filter.doFilter(first, null, (req, res) ->
+                {
+                    getInstance(Conversation.class).begin(contender.cid);
+                    existing.set(getInstance(ConversationBean.class).instance());
+                });
+                assertClean(service);
+
+                // A different request on the original worker must not be mistaken for the owner.
+                listener.requestInitialized(contenderEvent);
+                filter.doFilter(contender, null, (req, res) ->
+                {
+                    try
+                    {
+                        getInstance(ConversationBean.class).instance();
+                        fail("A suspended request still owns its conversation");
+                    }
+                    catch (final BusyConversationException expected)
+                    {
+                        assertTrue(service.getConversationContext(false, true).getConversation().isTransient());
+                    }
+                });
+                listener.requestDestroyed(contenderEvent);
+                assertClean(service);
+                return null;
+            }).get(10, TimeUnit.SECONDS);
+
+            workerB.submit(() ->
+            {
+                filter.doFilter(first, null, (req, res) ->
+                        assertSame(existing.get(), getInstance(ConversationBean.class).instance()));
+                assertClean(service);
+                listener.requestDestroyed(firstEvent);
+                assertEquals(0, existing.get().destructions);
+                assertClean(service);
+
+                listener.requestInitialized(nextEvent);
+                filter.doFilter(next, null, (req, res) ->
+                {
+                    assertSame(existing.get(), getInstance(ConversationBean.class).instance());
+                    getInstance(Conversation.class).end();
+                });
+                listener.requestDestroyed(nextEvent);
+                assertEquals(1, existing.get().destructions);
+                assertClean(service);
+                return null;
+            }).get(10, TimeUnit.SECONDS);
         }
         finally
         {
@@ -402,6 +486,7 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
     {
         final WebContextsService service = startWebContainer();
         final WebBeansRequestContextFilter filter = new WebBeansRequestContextFilter(service);
+        final WebBeansConfigurationListener listener = new LifecycleListener(getLifecycle());
         final AttributeRequest outer = new AttributeRequest();
         final AttributeRequest inner = new AttributeRequest();
         final ServletRequestEvent outerEvent = new ServletRequestEvent(new MockServletContext(), outer);
@@ -421,7 +506,7 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
                         final Snapshot first = capture();
                         outerSnapshot.set(first);
                         final Object outerContext = service.getRequestContext(false);
-                        service.startContext(RequestScoped.class, innerEvent);
+                        listener.requestInitialized(innerEvent);
                         filter.doFilter(inner, null, (nestedRequest, nestedResponse) ->
                         {
                             final Snapshot second = capture();
@@ -430,13 +515,14 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
                             assertNotSame(first.sessionInstance, second.sessionInstance);
                             assertNotSame(outerContext, service.getRequestContext(false));
                             service.endContext(SessionScoped.class, inner.getSession());
+                            listener.requestDestroyed(innerEvent);
+                            second.assertDestructions(1, 1, 1);
+                            assertSame(outerContext, service.getRequestContext(false));
+                            first.assertCurrentInstances();
                         });
                         assertSame(outerContext, service.getRequestContext(false));
                         first.assertCurrentInstances();
-                        service.endContext(RequestScoped.class, innerEvent);
                         innerSnapshot.get().assertDestructions(1, 1, 1);
-                        assertSame(outerContext, service.getRequestContext(false));
-                        first.assertCurrentInstances();
                         first.assertDestructions(0, 0, 0);
                         service.endContext(SessionScoped.class, outer.getSession());
                     });
@@ -610,6 +696,7 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
     {
         assertNull(service.getRequestContext(false));
         assertNull(service.getSessionContext(false));
+        assertNull(service.getConversationRequestOwner());
         assertNull(ELContextStore.getInstance(false));
     }
 
@@ -686,6 +773,7 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
     {
         private final Map<String, Object> attributes = new HashMap<>();
         private HttpSession session = new MockHttpSession();
+        private String cid;
         private int sessionLookups;
         private int initializations;
         private RuntimeException initializationFailure;
@@ -693,6 +781,12 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
         private RequestBean observedProxy;
         private RequestBean observedInstance;
         private ELContextStore observedStore;
+
+        @Override
+        public String getParameter(final String name)
+        {
+            return WebConversationService.REQUEST_PARAM_CONVERSATION_ID.equals(name) ? cid : super.getParameter(name);
+        }
 
         @Override
         public Object getAttribute(final String name)
