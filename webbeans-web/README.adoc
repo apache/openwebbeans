@@ -1,0 +1,46 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one or more
+contributor license agreements. See the NOTICE file distributed with
+this work for additional information regarding copyright ownership.
+The ASF licenses this file to You under the Apache License, Version 2.0
+(the "License"); you may not use this file except in compliance with
+the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+////
+= Web context lifecycle
+
+`WebBeansConfigurationListener` owns servlet request initialization and final destruction.
+With `WebContextsService`, the listener automatically registers an async-supported `WebBeansRequestContextFilter` for all dispatcher types, before application filters.
+This applies both to declarative listener registration and to the opt-in ServletContainerInitializer (`openwebbeans.web.sci.active=true`).
+The filter's reserved registration name is its fully qualified class name.
+Servlet integrations must permit dynamic filter registration during application startup.
+
+Request, session and conversation associations are held in a single request-owned state object.
+A single thread-local binding associates that object with the current dispatch and tracks enclosing bindings without copying context fields.
+At the outermost dispatch exit, including exceptional exits, the binding and the request/session proxy and EL caches are released from that worker thread.
+Detachment does not destroy contextual instances.
+A later async dispatch attaches the same request-owned state, and final `requestDestroyed` processing attaches it for destruction even when the callback runs on another thread.
+The boundary filter also participates as a request listener, registered after application listeners, to restore the association before their destruction callbacks run.
+As with synchronous listener-based initialization, register the lifecycle listener before application request listeners so that it destroys the context last.
+Calling `AsyncContext.complete()` before returning from the servlet does not itself destroy the CDI request context.
+
+This mechanism does not propagate CDI contexts into application-created executor tasks or arbitrary async callbacks.
+Container-managed request dispatches must obey the Servlet lifecycle ordering; the binding does not make concurrent use of request-scoped instances thread-safe.
+Custom `ContextsService` implementations retain responsibility for their own thread-association and async lifecycle integration; the automatic filter is only installed for `WebContextsService` implementations.
+
+`WebBeansConfigurationFilter` is the legacy alternative for integrations without working request-listener callbacks, not an async lifecycle replacement.
+When it is configured alongside `WebBeansConfigurationListener`, it defers request ownership to the listener.
+
+== Subclass compatibility
+
+The former protected `requestContexts`, `sessionContexts` and `conversationContexts` thread-local fields have been replaced by a private single association.
+Subclasses using those fields directly must migrate to the context accessors and lifecycle methods.
+`removeThreadLocals()` detaches associations and clears thread-owned caches; it does not destroy the retained request state.
+Custom dispatch integrations can use `bindRequest()` with try-with-resources and must close each binding on its originating thread in reverse order.

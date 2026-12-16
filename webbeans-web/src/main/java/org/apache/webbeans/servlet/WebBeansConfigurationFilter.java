@@ -87,7 +87,8 @@ public class WebBeansConfigurationFilter implements Filter
         this.servletContext = filterConfig.getServletContext();
 
         String startOwbCfg = filterConfig.getInitParameter("startOwb");
-        startOwb = startOwbCfg == null || "true".equalsIgnoreCase(startOwbCfg);
+        startOwb = servletContext.getAttribute(WebBeansConfigurationListener.class.getName()) == null
+                && (startOwbCfg == null || "true".equalsIgnoreCase(startOwbCfg));
         if (startOwb)
         {
 
@@ -112,6 +113,12 @@ public class WebBeansConfigurationFilter implements Filter
     public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain filterChain)
             throws IOException, ServletException
     {
+        if (servletContext.getAttribute(WebBeansConfigurationListener.class.getName()) != null)
+        {
+            // The listener owns the request lifetime, including any asynchronous work.
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
         try
         {
             if (firstInit(servletRequest))
@@ -188,10 +195,15 @@ public class WebBeansConfigurationFilter implements Filter
             elStore.destroyELContextStore();
         }
 
-        this.lifeCycle.getContextService().endContext(RequestScoped.class,
-                new ServletRequestEvent(this.servletContext, request));
-
-        this.cleanupRequestThreadLocals();
+        try
+        {
+            this.lifeCycle.getContextService().endContext(RequestScoped.class,
+                    new ServletRequestEvent(this.servletContext, request));
+        }
+        finally
+        {
+            this.cleanupRequestThreadLocals();
+        }
     }
 
     /**

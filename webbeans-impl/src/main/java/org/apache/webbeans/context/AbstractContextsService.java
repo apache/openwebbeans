@@ -125,6 +125,15 @@ public abstract class AbstractContextsService implements ContextsService
     }
 
     /**
+     * A stable token for a request that can move between threads, or {@code null}
+     * to use the current thread for conversation ownership.
+     */
+    public Object getConversationRequestOwner()
+    {
+        return null;
+    }
+
+    /**
      * Destroy inactive (timed out) conversations.
      */
     public void destroyOutdatedConversations(ConversationContext currentConversationContext)
@@ -154,7 +163,10 @@ public abstract class AbstractContextsService implements ContextsService
 
         if (currentConversationContext != null)
         {
-            currentConversationContext.getConversation().iDontUseItAnymore();
+            if (getConversationRequestOwner() == null)
+            {
+                currentConversationContext.getConversation().iDontUseItAnymore();
+            }
             if (currentConversationContext.getConversation().isTransient())
             {
                 conversationManager = conversationManager != null ? conversationManager : webBeansContext.getConversationManager();

@@ -106,6 +106,7 @@ public class TomcatNormalScopeProxyFactoryTest
                     response.setCoyoteResponse(new org.apache.coyote.Response());
 
                     final Request request = new Request(tomcat.getConnector());
+                    request.setCoyoteRequest(new org.apache.coyote.Request());
                     request.getMappingData().context = ctx;
                     request.setResponse(response);
                     request.setRequestedSessionId(sessionId);
@@ -113,6 +114,7 @@ public class TomcatNormalScopeProxyFactoryTest
 
                     final ContextsService contextsService = WebBeansContext.currentInstance().getContextsService();
                     final ServletRequestEvent startParameter = new ServletRequestEvent(ctx.getServletContext(), request);
+                    contextsService.startContext(RequestScoped.class, startParameter);
                     if (request.getSession() != null)
                     {
                         contextsService.startContext(SessionScoped.class, request.getSession());

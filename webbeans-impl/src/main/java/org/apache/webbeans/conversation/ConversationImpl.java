@@ -32,8 +32,10 @@ import jakarta.enterprise.context.ConversationScoped;
 import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.config.WebBeansContext;
+import org.apache.webbeans.context.AbstractContextsService;
 import org.apache.webbeans.context.ConversationContext;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
+import org.apache.webbeans.spi.ContextsService;
 
 /**
  * Implementation of the {@link Conversation} interface.
@@ -77,6 +79,7 @@ public class ConversationImpl implements Conversation, Serializable
      * TODO: serialization should be done manually to use the manager otherwise all is broken
      */
     private transient Set<Long> threadsUsingIt = new HashSet<>();
+    private transient Object requestOwner;
 
     private transient WebBeansContext webBeansContext;
 
@@ -156,7 +159,10 @@ public class ConversationImpl implements Conversation, Serializable
         checkThreadUsage();
         if (!isTransient)
         {
-            iDontUseItAnymore();
+            if (getRequestOwner() == null)
+            {
+                iDontUseItAnymore();
+            }
             id = null;
             isTransient = true;
         }
@@ -174,10 +180,20 @@ public class ConversationImpl implements Conversation, Serializable
 
     public int iUseIt()
     {
-        long thread = Thread.currentThread().getId();
+        final Object owner = getRequestOwner();
         synchronized (this)
         {
-            threadsUsingIt.add(thread);
+            if (owner != null)
+            {
+                if ((requestOwner != null && requestOwner != owner) || !threadsUsingIt.isEmpty())
+                {
+                    return 2;
+                }
+                requestOwner = owner;
+                updateLastAccessTime();
+                return 1;
+            }
+            threadsUsingIt.add(Thread.currentThread().getId());
             final int size = threadsUsingIt.size();
             if (size == 1)
             {
@@ -189,11 +205,37 @@ public class ConversationImpl implements Conversation, Serializable
 
     public void iDontUseItAnymore()
     {
-        long thread = Thread.currentThread().getId();
-        synchronized (this)
+        final Object owner = getRequestOwner();
+        if (owner == null)
         {
-            threadsUsingIt.remove(thread);
+            synchronized (this)
+            {
+                threadsUsingIt.remove(Thread.currentThread().getId());
+            }
         }
+        else
+        {
+            releaseRequest(owner);
+        }
+    }
+
+    public synchronized void releaseRequest(final Object owner)
+    {
+        if (requestOwner == owner)
+        {
+            requestOwner = null;
+        }
+    }
+
+    Object getRequestOwner()
+    {
+        final ContextsService service = webBeansContext.getContextsService();
+        return service instanceof AbstractContextsService ? ((AbstractContextsService) service).getConversationRequestOwner() : null;
+    }
+
+    synchronized boolean isInUseByRequest()
+    {
+        return requestOwner != null;
     }
 
     /**
