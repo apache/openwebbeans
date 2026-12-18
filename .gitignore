@@ -3,6 +3,7 @@
 .classpath
 .settings
 .metadata
+.factorypath
 target
 
 # ignore IDEA files
