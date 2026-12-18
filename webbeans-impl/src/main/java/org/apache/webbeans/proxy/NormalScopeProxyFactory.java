@@ -28,6 +28,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -216,6 +217,32 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
     }
 
     /**
+     * Interfaces do not inherit {@link Object#toString()} in {@link Class#getMethods()}, but a client proxy
+     * must forward it to the contextual instance (CDI spec, "Client proxies").
+     */
+    private static Method[] withToString(Method[] interfaceMethods)
+    {
+        for (Method method : interfaceMethods)
+        {
+            if ("toString".equals(method.getName()) && method.getParameterCount() == 0)
+            {
+                return interfaceMethods;
+            }
+        }
+
+        Method[] methods = Arrays.copyOf(interfaceMethods, interfaceMethods.length + 1);
+        try
+        {
+            methods[interfaceMethods.length] = Object.class.getMethod("toString");
+        }
+        catch (NoSuchMethodException e)
+        {
+            throw new IllegalStateException(e);
+        }
+        return methods;
+    }
+
+    /**
      * @param classLoader to use for creating the class in
      * @param classToProxy the class for which a subclass will get generated
      * @param <T>
@@ -228,7 +255,7 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
         Method[] interceptedMethods = null;
         if (classToProxy.isInterface())
         {
-            nonInterceptedMethods = classToProxy.getMethods();
+            nonInterceptedMethods = withToString(classToProxy.getMethods());
         }
         else
         {
