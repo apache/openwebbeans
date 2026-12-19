@@ -1,0 +1,124 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.webbeans.test.portable.events;
+
+import java.io.IOException;
+
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.enterprise.inject.spi.DeploymentException;
+import jakarta.enterprise.inject.spi.Extension;
+import jakarta.enterprise.inject.spi.ProcessManagedBean;
+import jakarta.enterprise.invoke.Invoker;
+
+import org.apache.webbeans.test.AbstractUnitTest;
+import org.apache.webbeans.test.util.MySuperClass;
+import org.apache.webbeans.test.util.differentPackage.MyOtherPackageSubClass;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+public class PortableInvokerTest extends AbstractUnitTest
+{
+    @Test
+    public void invokeInterfaceMethodWithLookups() throws Exception
+    {
+        Argument.destroyedCount = 0;
+        Invokers extension = new Invokers();
+        addExtension(extension);
+        startContainer(Service.class, Argument.class);
+
+        Argument result = (Argument) extension.invoker.invoke(null, new Object[]{null, null, "excess"});
+        assertTrue(result.destroyed);
+
+        IOException failure = new IOException();
+        assertSame(failure, assertThrows(IOException.class, () -> extension.invoker.invoke(null, new Object[]{null, failure})));
+        assertEquals(2, Argument.destroyedCount);
+    }
+
+    @Test
+    public void packageMethodIsNotInheritedAcrossPackages()
+    {
+        class PackageMethodExtension implements Extension
+        {
+            private boolean checked;
+
+            void register(@Observes ProcessManagedBean<MyOtherPackageSubClass> event, BeanManager manager)
+            {
+                var method = manager.createAnnotatedType(MySuperClass.class).getMethods().stream()
+                        .filter(m -> m.getJavaMember().getName().equals("packageMethod")).findFirst().orElseThrow();
+                assertThrows(DeploymentException.class, () -> event.createInvoker(method));
+                checked = true;
+            }
+        }
+        PackageMethodExtension extension = new PackageMethodExtension();
+        addExtension(extension);
+        startContainer(MyOtherPackageSubClass.class);
+        assertTrue(extension.checked);
+    }
+
+    public static class Invokers implements Extension
+    {
+        private Invoker<Service, ?> invoker;
+
+        void register(@Observes ProcessManagedBean<Service> event, BeanManager manager)
+        {
+            invoker = event.createInvoker(manager.createAnnotatedType(Contract.class).getMethods().iterator().next())
+                    .withInstanceLookup().withArgumentLookup(0).build();
+        }
+    }
+
+    public interface Contract
+    {
+        Argument call(Argument argument, IOException failure) throws IOException;
+    }
+
+    @Dependent
+    public static class Service implements Contract
+    {
+        @Override
+        public Argument call(Argument argument, IOException failure) throws IOException
+        {
+            if (failure != null)
+            {
+                throw failure;
+            }
+            return argument;
+        }
+    }
+
+    @Dependent
+    public static class Argument
+    {
+        private static int destroyedCount;
+        private boolean destroyed;
+
+        @PreDestroy
+        void cleanup()
+        {
+            destroyed = true;
+            destroyedCount++;
+        }
+    }
+}
