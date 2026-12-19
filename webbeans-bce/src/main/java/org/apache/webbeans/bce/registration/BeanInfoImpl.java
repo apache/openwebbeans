@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.registration;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
@@ -54,14 +54,18 @@ import jakarta.enterprise.lang.model.declarations.ParameterInfo;
 import jakarta.enterprise.lang.model.types.Type;
 import jakarta.inject.Named;
 
-class BeanInfoImpl implements BeanInfo
+import org.apache.webbeans.bce.model.ClassInfoImpl;
+import org.apache.webbeans.bce.model.ModelAnnotation;
+import org.apache.webbeans.bce.model.ModelTypes;
+
+public class BeanInfoImpl implements BeanInfo
 {
     protected final Bean<?> bean;
     protected final Annotated annotated;
     private final AnnotatedParameter<?> disposed;
     private final BeanManager manager;
 
-    static BeanInfoImpl of(ProcessBean<?> event, BeanManager manager)
+    public static BeanInfoImpl of(ProcessBean<?> event, BeanManager manager)
     {
         if (event.getBean() instanceof Interceptor<?> interceptor)
         {

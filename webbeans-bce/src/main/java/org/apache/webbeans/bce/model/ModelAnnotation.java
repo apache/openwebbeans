@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.model;
 
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
@@ -39,10 +39,10 @@ import jakarta.enterprise.lang.model.declarations.ClassInfo;
 import jakarta.enterprise.lang.model.types.Type;
 
 /** Immutable annotation values shared by reflection, AnnotationBuilder and the CDI configurators. */
-record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationMember> members)
+public record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationMember> members)
         implements AnnotationInfo, InvocationHandler, Serializable
 {
-    static AnnotationInfo of(Annotation annotation)
+    public static AnnotationInfo of(Annotation annotation)
     {
         Map<String, AnnotationMember> members = new HashMap<>();
         for (Method method : annotation.annotationType().getDeclaredMethods())
@@ -52,7 +52,7 @@ record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationM
         return new ModelAnnotation(annotation.annotationType(), Map.copyOf(members));
     }
 
-    static List<AnnotationInfo> of(Collection<Annotation> annotations)
+    public static List<AnnotationInfo> of(Collection<Annotation> annotations)
     {
         return annotations.stream().map(ModelAnnotation::of).toList();
     }
@@ -97,13 +97,13 @@ record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationM
         return members.get(name);
     }
 
-    static Annotation toAnnotation(AnnotationInfo info)
+    public static Annotation toAnnotation(AnnotationInfo info)
     {
         ModelAnnotation data = (ModelAnnotation) info;
         return (Annotation) Proxy.newProxyInstance(data.type.getClassLoader(), new Class<?>[]{data.type}, data);
     }
 
-    static Annotation marker(Class<? extends Annotation> type)
+    public static Annotation marker(Class<? extends Annotation> type)
     {
         return toAnnotation(OwbBuildServices.build(type, Map.of()));
     }
@@ -131,7 +131,7 @@ record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationM
         return ((Value) member(method.getName())).value;
     }
 
-    static Object copy(Object value)
+    public static Object copy(Object value)
     {
         if (!value.getClass().isArray())
         {

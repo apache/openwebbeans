@@ -47,12 +47,17 @@ import jakarta.enterprise.inject.build.compatible.spi.Synthesis;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticComponents;
 import jakarta.enterprise.inject.build.compatible.spi.Types;
 import jakarta.enterprise.inject.build.compatible.spi.Validation;
+import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.DeploymentException;
+import jakarta.enterprise.inject.spi.ObserverMethod;
 import jakarta.enterprise.lang.model.declarations.ClassInfo;
 import jakarta.enterprise.lang.model.declarations.FieldInfo;
 import jakarta.enterprise.lang.model.declarations.MethodInfo;
 import jakarta.interceptor.Interceptor;
+
+import org.apache.webbeans.bce.model.ModelTypes;
+import org.apache.webbeans.util.ClassUtil;
 
 /** Resolve the phase and the single element parameter before any matching takes place. */
 record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<?> element, int priority)
@@ -113,6 +118,43 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
             throw new DefinitionException("Missing element parameter on " + method);
         }
         return element;
+    }
+
+    void enhance(Messages messages, ClassConfig config)
+    {
+        if (element == ClassConfig.class || element == ClassInfo.class)
+        {
+            invoke(messages, config, config.info());
+        }
+        else if (element == FieldConfig.class || element == FieldInfo.class)
+        {
+            config.fields().forEach(field -> invoke(messages, field, field.info()));
+        }
+        else
+        {
+            config.constructors().forEach(ctor -> invoke(messages, ctor, ctor.info()));
+            config.methods().forEach(m -> invoke(messages, m, m.info()));
+        }
+    }
+
+    boolean matches(Bean<?> bean)
+    {
+        if (element == ObserverInfo.class || (element == InterceptorInfo.class && !(bean instanceof jakarta.enterprise.inject.spi.Interceptor<?>)))
+        {
+            return false;
+        }
+        List<Class<?>> expected = Arrays.asList(method.getAnnotation(Registration.class).types());
+        return bean.getTypes().stream().map(ClassUtil::getClazz).anyMatch(expected::contains);
+    }
+
+    boolean matches(ObserverMethod<?> observer)
+    {
+        if (element != ObserverInfo.class)
+        {
+            return false;
+        }
+        Class<?> type = ClassUtil.getClazz(observer.getObservedType());
+        return Arrays.stream(method.getAnnotation(Registration.class).types()).anyMatch(t -> t.isAssignableFrom(type));
     }
 
     void invoke(Messages messages, Object... supplied)

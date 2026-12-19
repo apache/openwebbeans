@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.synthetic;
 
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
@@ -102,7 +102,7 @@ class Lookup implements AutoCloseable, Serializable
         {
             try (Lookup lookup = new Lookup())
             {
-                BceExtension.instantiate(disposer).dispose(product, lookup.open(context, null), params);
+                SyntheticComponentsImpl.instantiate(disposer).dispose(product, lookup.open(context, null), params);
             }
         }
     }
