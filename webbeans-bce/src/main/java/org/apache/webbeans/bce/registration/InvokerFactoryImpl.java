@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.registration;
 
 import java.lang.reflect.Method;
 
@@ -30,10 +30,11 @@ import jakarta.enterprise.invoke.Invoker;
 import jakarta.enterprise.invoke.InvokerBuilder;
 import jakarta.enterprise.lang.model.declarations.MethodInfo;
 
+import org.apache.webbeans.bce.model.ClassInfoImpl;
 import org.apache.webbeans.component.AbstractOwbBean;
 import org.apache.webbeans.invoke.InvokerBuilderImpl;
 
-final class InvokerFactoryImpl implements InvokerFactory
+public final class InvokerFactoryImpl implements InvokerFactory
 {
     @Override
     public InvokerBuilder<InvokerInfo> createInvoker(BeanInfo bean, MethodInfo method)
@@ -82,7 +83,12 @@ final class InvokerFactoryImpl implements InvokerFactory
         }
     }
 
-    record Token(Invoker<?, ?> invoker) implements InvokerInfo
+    public static Invoker<?, ?> unwrap(InvokerInfo info)
+    {
+        return ((Token) info).invoker();
+    }
+
+    private record Token(Invoker<?, ?> invoker) implements InvokerInfo
     {
     }
 }

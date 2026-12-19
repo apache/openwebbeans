@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.synthetic;
 
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
@@ -32,6 +32,9 @@ import jakarta.enterprise.invoke.Invoker;
 import jakarta.enterprise.lang.model.AnnotationInfo;
 import jakarta.enterprise.lang.model.declarations.ClassInfo;
 
+import org.apache.webbeans.bce.model.ClassInfoImpl;
+import org.apache.webbeans.bce.model.ModelAnnotation;
+import org.apache.webbeans.bce.registration.InvokerFactoryImpl;
 import org.apache.webbeans.util.ClassUtil;
 
 /** Shared, strongly typed part of the bean and observer builders. */
@@ -186,12 +189,12 @@ abstract class SyntheticBuilder<B>
 
     public B withParam(String key, InvokerInfo value)
     {
-        return put(key, ((InvokerFactoryImpl.Token) value).invoker());
+        return put(key, InvokerFactoryImpl.unwrap(value));
     }
 
     public B withParam(String key, InvokerInfo[] value)
     {
-        return put(key, Arrays.stream(value).map(v -> ((InvokerFactoryImpl.Token) v).invoker()).toArray(Invoker<?, ?>[]::new));
+        return put(key, Arrays.stream(value).map(InvokerFactoryImpl::unwrap).toArray(Invoker<?, ?>[]::new));
     }
 
     protected Parameters parameters()

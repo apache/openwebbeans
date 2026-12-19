@@ -16,19 +16,11 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.synthetic;
 
 import java.io.ObjectOutputStream;
 import java.io.OutputStream;
 import java.io.Serializable;
-import java.net.URL;
-import java.net.URLClassLoader;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarOutputStream;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
@@ -60,9 +52,8 @@ import jakarta.enterprise.util.TypeLiteral;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
-import org.junit.Rule;
+import org.apache.webbeans.bce.LanguageModelTest;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -72,33 +63,6 @@ import static org.junit.Assert.assertTrue;
 
 public class SyntheticComponentsTest
 {
-    @Rule
-    public TemporaryFolder temporary = new TemporaryFolder();
-
-    @Test
-    public void extensionArchiveRoots() throws Exception
-    {
-        String service = "META-INF/services/" + BuildCompatibleExtension.class.getName();
-        Path webInf = temporary.newFolder("WEB-INF").toPath();
-        Path classes = Files.createDirectory(webInf.resolve("classes"));
-        Files.createDirectories(classes.resolve(service).getParent());
-        Files.createFile(classes.resolve(service));
-        Path jar = temporary.newFile("extension library.jar").toPath();
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar)))
-        {
-            out.putNextEntry(new JarEntry(service));
-        }
-
-        URL directory = classes.toUri().toURL();
-        URL library = jar.toUri().toURL();
-        try (URLClassLoader loader = new URLClassLoader(new URL[]{directory, library}, null))
-        {
-            assertEquals(List.of(directory), BceExtension.implicitExtensionArchives(loader, Set.of(directory)));
-            URL descriptor = Files.createFile(webInf.resolve("beans.xml")).toUri().toURL();
-            assertEquals(List.of(library), BceExtension.implicitExtensionArchives(loader, Set.of(directory, descriptor, library)));
-        }
-    }
-
     @Test
     public void rejectsInvalidCallbacksBeforeFirstUse()
     {

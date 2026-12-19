@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
@@ -42,7 +42,6 @@ import jakarta.enterprise.inject.spi.AnnotatedType;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedParameterConfigurator;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedTypeConfigurator;
 import jakarta.enterprise.lang.model.AnnotationInfo;
-import jakarta.enterprise.lang.model.declarations.ClassInfo;
 import jakarta.enterprise.lang.model.declarations.DeclarationInfo;
 import jakarta.enterprise.lang.model.declarations.FieldInfo;
 import jakarta.enterprise.lang.model.declarations.MethodInfo;
@@ -52,7 +51,7 @@ import org.apache.webbeans.configurator.AnnotatedMethodConfiguratorImpl;
 import org.apache.webbeans.configurator.AnnotatedTypeConfiguratorImpl;
 
 /** Keep changes local to one annotated type until all matching extension methods have run. */
-abstract class Configs<I extends DeclarationInfo, C extends DeclarationConfig> implements DeclarationConfig
+public abstract class Configs<I extends DeclarationInfo, C extends DeclarationConfig> implements DeclarationConfig
 {
     private final I info;
     protected final Set<AnnotatedElement> modified;
@@ -111,9 +110,9 @@ abstract class Configs<I extends DeclarationInfo, C extends DeclarationConfig> i
         return (C) this;
     }
 
-    static final class ClassConfigImpl extends Configs<ClassInfo, ClassConfig> implements ClassConfig
+    public static final class ClassConfigImpl extends Configs<ClassInfoImpl, ClassConfig> implements ClassConfig
     {
-        ClassConfigImpl(AnnotatedType<?> type)
+        public ClassConfigImpl(AnnotatedType<?> type)
         {
             super(new ClassInfoImpl(type), new HashSet<>());
         }
@@ -136,7 +135,12 @@ abstract class Configs<I extends DeclarationInfo, C extends DeclarationConfig> i
             return info().fields().stream().<FieldConfig>map(f -> new FieldConfigImpl(f, modified)).toList();
         }
 
-        void apply(AnnotatedTypeConfigurator<?> target)
+        public boolean isModified()
+        {
+            return !modified.isEmpty();
+        }
+
+        public void apply(AnnotatedTypeConfigurator<?> target)
         {
             apply(target.getAnnotated().getJavaClass(), target.getAnnotated().getAnnotations(), target::removeAll, target::add);
             target.fields().forEach(f -> apply(f.getAnnotated().getJavaMember(), f.getAnnotated().getAnnotations(), f::removeAll, f::add));
@@ -173,7 +177,7 @@ abstract class Configs<I extends DeclarationInfo, C extends DeclarationConfig> i
             // Configurators can reconstruct members from reflection. Preserve the effective
             // annotations, including those supplied by an earlier portable extension.
             modified.remove(element);
-            Collection<Annotation> annotations = ((ClassInfoImpl) info()).metadata.get(element);
+            Collection<Annotation> annotations = info().metadata.get(element);
             if (annotations != null && !current.equals(annotations))
             {
                 clear.run();

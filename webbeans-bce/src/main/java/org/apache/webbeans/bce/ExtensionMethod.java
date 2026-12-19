@@ -54,6 +54,8 @@ import jakarta.enterprise.lang.model.declarations.FieldInfo;
 import jakarta.enterprise.lang.model.declarations.MethodInfo;
 import jakarta.interceptor.Interceptor;
 
+import org.apache.webbeans.bce.model.ModelTypes;
+
 /** Resolve the phase and the single element parameter before any matching takes place. */
 record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<?> element, int priority)
 {

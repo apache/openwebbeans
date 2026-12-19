@@ -34,6 +34,7 @@ import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedTypeConfigurator;
 import jakarta.inject.Scope;
 
+import org.apache.webbeans.bce.model.Configs.ClassConfigImpl;
 import org.apache.webbeans.util.ClassUtil;
 import org.apache.webbeans.util.WebBeansUtil;
 
@@ -81,7 +82,7 @@ final class DiscoveryServices implements MetaAnnotations, ScannedClasses
 
     private ClassConfig configure(AnnotatedTypeConfigurator<?> target)
     {
-        Configs.ClassConfigImpl config = new Configs.ClassConfigImpl(target.getAnnotated());
+        ClassConfigImpl config = new ClassConfigImpl(target.getAnnotated());
         registrations.add(() -> config.apply(target));
         return config;
     }
@@ -89,9 +90,9 @@ final class DiscoveryServices implements MetaAnnotations, ScannedClasses
     @Override
     public ClassConfig addStereotype(Class<? extends Annotation> type)
     {
-        Configs.ClassConfigImpl config = new Configs.ClassConfigImpl(manager.createAnnotatedType(type));
+        ClassConfigImpl config = new ClassConfigImpl(manager.createAnnotatedType(type));
         config.addAnnotation(Stereotype.class);
-        registrations.add(() -> event.addStereotype(type, ((ClassInfoImpl) config.info()).javaAnnotations().toArray(Annotation[]::new)));
+        registrations.add(() -> event.addStereotype(type, config.info().javaAnnotations().toArray(Annotation[]::new)));
         return config;
     }
 

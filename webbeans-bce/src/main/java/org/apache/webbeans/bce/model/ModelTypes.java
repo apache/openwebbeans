@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedArrayType;
@@ -47,7 +47,7 @@ import org.apache.webbeans.util.ClassUtil;
 import org.apache.webbeans.util.WebBeansUtil;
 
 /** Both reflected types and types constructed by an extension use the same value objects. */
-enum ModelTypes implements Types
+public enum ModelTypes implements Types
 {
     INSTANCE;
 
@@ -56,12 +56,12 @@ enum ModelTypes implements Types
         java.lang.reflect.Type javaType();
     }
 
-    static java.lang.reflect.Type javaType(Type type)
+    public static java.lang.reflect.Type javaType(Type type)
     {
         return ((ModelType) type).javaType();
     }
 
-    static Type type(java.lang.reflect.Type type)
+    public static Type type(java.lang.reflect.Type type)
     {
         return type(type, null);
     }

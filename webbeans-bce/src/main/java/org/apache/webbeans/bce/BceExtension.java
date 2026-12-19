@@ -19,11 +19,9 @@
 package org.apache.webbeans.bce;
 
 import java.lang.annotation.Annotation;
-import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,7 +31,6 @@ import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
@@ -57,7 +54,6 @@ import jakarta.enterprise.inject.spi.AnnotatedType;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.BeforeBeanDiscovery;
-import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.Interceptor;
 import jakarta.enterprise.inject.spi.ProcessAnnotatedType;
@@ -67,6 +63,11 @@ import jakarta.enterprise.inject.spi.ProcessSyntheticAnnotatedType;
 import jakarta.enterprise.lang.model.declarations.ClassInfo;
 import jakarta.enterprise.lang.model.declarations.FieldInfo;
 
+import org.apache.webbeans.bce.model.Configs.ClassConfigImpl;
+import org.apache.webbeans.bce.registration.BeanInfoImpl;
+import org.apache.webbeans.bce.registration.InvokerFactoryImpl;
+import org.apache.webbeans.bce.registration.ObserverInfoImpl;
+import org.apache.webbeans.bce.synthetic.SyntheticComponentsImpl;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.spi.BdaScannerService;
 import org.apache.webbeans.spi.BeanArchiveService;
@@ -100,12 +101,7 @@ public class BceExtension implements Extension
             return;
         }
 
-        // Invokers can obtain a BeanManager and destroy selected dependents through the parent lookup.
-        WebBeansContext context = WebBeansContext.currentInstance();
-        context.getBeanManagerImpl().setInstanceFactory(() -> new Lookup().open(context, null));
-
-        // A managed lookup ties dependent objects obtained by a creator to the synthetic bean's lifetime.
-        event.addAnnotatedType(Lookup.class, Lookup.class.getName()).add(Dependent.Literal.INSTANCE);
+        SyntheticComponentsImpl.registerLookup(event);
         DiscoveryServices services = new DiscoveryServices(event, manager, contexts);
         methods(Discovery.class).forEach(method -> method.invoke(messages, services));
         services.register();
@@ -193,7 +189,7 @@ public class BceExtension implements Extension
             return;
         }
 
-        Configs.ClassConfigImpl config = null;
+        ClassConfigImpl config = null;
         for (ExtensionMethod method : methods(Enhancement.class))
         {
             Enhancement filter = method.method().getAnnotation(Enhancement.class);
@@ -203,35 +199,16 @@ public class BceExtension implements Extension
             }
             if (config == null)
             {
-                config = new Configs.ClassConfigImpl(type);
+                config = new ClassConfigImpl(type);
             }
-            if (filter.withAnnotations().length == 0 || matches((ClassInfoImpl) config.info(), filter.withAnnotations()))
+            if (filter.withAnnotations().length == 0 || config.info().matches(filter.withAnnotations()))
             {
                 enhance(method, config);
             }
         }
-        if (config != null && !config.modified.isEmpty())
+        if (config != null && config.isModified())
         {
             config.apply(event.configureAnnotatedType());
-        }
-    }
-
-    private boolean matches(ClassInfoImpl type, Class<? extends Annotation>[] filter)
-    {
-        Set<Class<? extends Annotation>> used = new HashSet<>();
-        type.metadata.values().stream().flatMap(Collection::stream).forEach(a -> collect(a.annotationType(), used));
-        return Arrays.stream(filter).anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
-    }
-
-    // Meta-annotations count at any depth.
-    private static void collect(Class<? extends Annotation> type, Set<Class<? extends Annotation>> used)
-    {
-        if (used.add(type))
-        {
-            for (Annotation meta : type.getAnnotations())
-            {
-                collect(meta.annotationType(), used);
-            }
         }
     }
 
@@ -292,7 +269,7 @@ public class BceExtension implements Extension
 
     void synthesize(@Observes AfterBeanDiscovery event, BeanManager manager)
     {
-        contexts.forEach(context -> event.addContext(instantiate(context)));
+        contexts.forEach(context -> event.addContext(SyntheticComponentsImpl.instantiate(context)));
         for (ExtensionMethod method : methods(Synthesis.class))
         {
             SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass());
@@ -308,35 +285,5 @@ public class BceExtension implements Extension
         phases.clear();
         contexts.clear();
         excluded = null;
-    }
-
-    /** Reject at deployment what {@link #instantiate(Class)} cannot create at runtime. */
-    static <T> Class<T> instantiable(Class<T> clazz)
-    {
-        try
-        {
-            int modifiers = clazz.getModifiers();
-            if (!Modifier.isPublic(modifiers) || Modifier.isAbstract(modifiers) || !clazz.getConstructor().canAccess(null))
-            {
-                throw new DeploymentException("Not a public class with a public zero-parameter constructor: " + clazz.getName());
-            }
-            return clazz;
-        }
-        catch (NoSuchMethodException e)
-        {
-            throw new DeploymentException("Missing public zero-parameter constructor: " + clazz.getName(), e);
-        }
-    }
-
-    static <T> T instantiate(Class<? extends T> clazz)
-    {
-        try
-        {
-            return clazz.getConstructor().newInstance();
-        }
-        catch (ReflectiveOperationException e)
-        {
-            throw new DeploymentException("Cannot instantiate " + clazz.getName(), e);
-        }
     }
 }

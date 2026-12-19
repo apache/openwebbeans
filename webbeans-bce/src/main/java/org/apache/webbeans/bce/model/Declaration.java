@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
 import java.lang.annotation.Repeatable;
