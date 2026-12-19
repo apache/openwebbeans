@@ -24,11 +24,15 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
 import java.util.Collection;
 
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Model;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.BeforeBeanDiscovery;
 import jakarta.enterprise.inject.spi.Extension;
@@ -37,12 +41,70 @@ import jakarta.inject.Inject;
 
 import org.junit.Assert;
 
+import org.apache.webbeans.corespi.scanner.xbean.OwbAnnotationFinder;
+import org.apache.webbeans.corespi.se.DefaultScannerService;
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.apache.webbeans.test.portable.events.extensions.AddBeanExtension;
 import org.junit.Test;
 
 public class PortableAddBeanTest extends AbstractUnitTest
 {
+
+    private void registerStereotype()
+    {
+        addExtension(new Extension()
+        {
+            void addStereotype(@Observes BeforeBeanDiscovery discovery)
+            {
+                discovery.addStereotype(CustomStereotype.class, ApplicationScoped.Literal.INSTANCE);
+            }
+        });
+    }
+
+    @Test
+    public void onlyDeclaredStereotypesTriggerAnnotatedDiscovery()
+    {
+        registerStereotype();
+        startContainer(emptyList(), emptyList());
+        class Scanner extends DefaultScannerService
+        {
+            boolean discovers(Class<?> type)
+            {
+                return isBeanAnnotatedClass(new OwbAnnotationFinder(new Class<?>[]{type}).getClassInfo(type.getName()));
+            }
+        }
+        Scanner scanner = new Scanner();
+        Assert.assertTrue(scanner.discovers(ModelBean.class));
+        Assert.assertFalse(scanner.discovers(StereotypedBean.class));
+    }
+
+    @Model
+    public static class ModelBean
+    {
+    }
+
+    @Test
+    public void addedStereotypeSuppliesDefaultScope()
+    {
+        registerStereotype();
+        startContainer(StereotypedBean.class);
+        getBeanManager().getStereotypeDefinition(CustomStereotype.class).clear();
+        getBeanManager().getStereotypeDefinition(Model.class).clear();
+        Assert.assertFalse(getBeanManager().getStereotypeDefinition(Model.class).isEmpty());
+        Assert.assertTrue(getBeanManager().isStereotype(CustomStereotype.class));
+        Assert.assertTrue(getBeanManager().getStereotypeDefinition(CustomStereotype.class).contains(ApplicationScoped.Literal.INSTANCE));
+        assertEquals(ApplicationScoped.class, getBean(StereotypedBean.class).getScope());
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface CustomStereotype
+    {
+    }
+
+    @CustomStereotype
+    public static class StereotypedBean
+    {
+    }
 
     @Test
     public void testAddBeanExtension()
