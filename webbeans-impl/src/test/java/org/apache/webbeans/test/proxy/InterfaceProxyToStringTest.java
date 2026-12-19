@@ -49,6 +49,40 @@ public class InterfaceProxyToStringTest extends AbstractUnitTest
         assertEquals("{key=value}", map.toString());
     }
 
+    @Test
+    public void toStringIsForwardedForAnInterfaceWithoutMethods()
+    {
+        startContainer(MarkerProducer.class);
+
+        final Marker marker = getInstance("marker");
+        assertNotEquals(MarkerImpl.class, marker.getClass());
+        assertEquals("the marker", marker.toString());
+    }
+
+    public interface Marker
+    {
+    }
+
+    public static class MarkerImpl implements Marker
+    {
+        @Override
+        public String toString()
+        {
+            return "the marker";
+        }
+    }
+
+    public static class MarkerProducer
+    {
+        @Produces
+        @RequestScoped
+        @Named("marker")
+        public Marker marker()
+        {
+            return new MarkerImpl();
+        }
+    }
+
     public static class MapProducer
     {
         @Produces

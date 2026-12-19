@@ -389,6 +389,8 @@ public abstract class AbstractProxyFactory
         return unsafe.unsafeNewInstance(proxyClass);
     }
 
+    private static final Method[] NO_METHODS = new Method[0];
+
     private Method[] sortOutDuplicateMethods(Method[] methods)
     {
         if (methods == null || methods.length == 0)
@@ -457,10 +459,9 @@ public abstract class AbstractProxyFactory
         createConstructor(cw, proxyClassFileName, classToProxy, classFileName, constructor);
 
 
-        if (nonInterceptedMethods != null)
-        {
-            delegateNonInterceptedMethods(classLoader, cw, proxyClassFileName, classToProxy, nonInterceptedMethods);
-        }
+        // also without methods: a factory may still generate some, e.g. toString() for interfaces
+        delegateNonInterceptedMethods(classLoader, cw, proxyClassFileName, classToProxy,
+                nonInterceptedMethods != null ? nonInterceptedMethods : NO_METHODS);
 
         if (interceptedMethods != null)
         {
