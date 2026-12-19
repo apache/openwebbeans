@@ -721,6 +721,7 @@
     <modules>
         <module>webbeans-spi</module>
         <module>webbeans-impl</module>
+        <module>webbeans-bce</module>
         <module>webbeans-el22</module>
         <module>webbeans-se</module>
         <module>webbeans-web</module>
