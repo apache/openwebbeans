@@ -29,6 +29,7 @@ import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessManagedBean;
 import jakarta.enterprise.invoke.Invoker;
 
+import org.apache.webbeans.exception.WebBeansConfigurationException;
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.apache.webbeans.test.util.MySuperClass;
 import org.apache.webbeans.test.util.differentPackage.MyOtherPackageSubClass;
@@ -55,6 +56,14 @@ public class PortableInvokerTest extends AbstractUnitTest
         IOException failure = new IOException();
         assertSame(failure, assertThrows(IOException.class, () -> extension.invoker.invoke(null, new Object[]{null, failure})));
         assertEquals(2, Argument.destroyedCount);
+    }
+
+    @Test
+    public void unsatisfiedArgumentLookupFailsDuringDeployment()
+    {
+        addExtension(new Invokers());
+        WebBeansConfigurationException failure = assertThrows(WebBeansConfigurationException.class, () -> startContainer(Service.class));
+        assertTrue(failure.getCause() instanceof DeploymentException);
     }
 
     @Test

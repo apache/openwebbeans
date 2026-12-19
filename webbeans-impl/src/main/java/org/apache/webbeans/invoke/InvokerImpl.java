@@ -55,6 +55,7 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
             if (argumentLookup[i])
             {
                 argumentLookups[i] = context.getInjectionPointFactory().buildInjectionPoint(bean, method.getParameters().get(i), false);
+                context.getDeploymentValidationService().addInvokerLookup(argumentLookups[i]);
             }
         }
     }
