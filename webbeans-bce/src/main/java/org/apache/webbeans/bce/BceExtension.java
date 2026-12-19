@@ -46,6 +46,7 @@ import jakarta.enterprise.inject.build.compatible.spi.MethodConfig;
 import jakarta.enterprise.inject.build.compatible.spi.ObserverInfo;
 import jakarta.enterprise.inject.build.compatible.spi.Registration;
 import jakarta.enterprise.inject.build.compatible.spi.SkipIfPortableExtensionPresent;
+import jakarta.enterprise.inject.build.compatible.spi.Synthesis;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticBeanCreator;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticBeanDisposer;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticObserver;
@@ -292,6 +293,12 @@ public class BceExtension implements Extension
     void synthesize(@Observes AfterBeanDiscovery event, BeanManager manager)
     {
         contexts.forEach(context -> event.addContext(instantiate(context)));
+        for (ExtensionMethod method : methods(Synthesis.class))
+        {
+            SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass());
+            method.invoke(messages, components);
+            components.complete();
+        }
     }
 
     void validate(@Observes AfterDeploymentValidation event)
