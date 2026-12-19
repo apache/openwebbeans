@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
@@ -29,6 +29,7 @@ import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -51,9 +52,9 @@ import jakarta.enterprise.lang.model.types.Type;
 import jakarta.enterprise.lang.model.types.TypeVariable;
 
 /** Reflection supplies the Java declarations, OWB supplies the effective declaration annotations. */
-final class ClassInfoImpl extends Declaration<Class<?>> implements ClassInfo
+public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassInfo
 {
-    ClassInfoImpl(Class<?> clazz)
+    public ClassInfoImpl(Class<?> clazz)
     {
         this(clazz, Map.of());
     }
@@ -63,7 +64,7 @@ final class ClassInfoImpl extends Declaration<Class<?>> implements ClassInfo
         super(clazz, metadata);
     }
 
-    ClassInfoImpl(AnnotatedType<?> type)
+    public ClassInfoImpl(AnnotatedType<?> type)
     {
         this(type.getJavaClass(), new HashMap<>());
         metadata.put(element, type.getAnnotations());
@@ -80,17 +81,36 @@ final class ClassInfoImpl extends Declaration<Class<?>> implements ClassInfo
         callable.getParameters().forEach(p -> metadata.put(parameters[p.getPosition()], p.getAnnotations()));
     }
 
-    static Class<?> javaClass(ClassInfo info)
+    public boolean matches(Class<? extends Annotation>[] filter)
+    {
+        Set<Class<? extends Annotation>> used = new HashSet<>();
+        metadata.values().stream().flatMap(Collection::stream).forEach(a -> collectAnnotations(a.annotationType(), used));
+        return Arrays.stream(filter).anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
+    }
+
+    // Meta-annotations count at any depth.
+    private static void collectAnnotations(Class<? extends Annotation> type, Set<Class<? extends Annotation>> used)
+    {
+        if (used.add(type))
+        {
+            for (Annotation meta : type.getAnnotations())
+            {
+                collectAnnotations(meta.annotationType(), used);
+            }
+        }
+    }
+
+    public static Class<?> javaClass(ClassInfo info)
     {
         return ((ClassInfoImpl) info).element;
     }
 
-    static Executable executable(MethodInfo info)
+    public static Executable executable(MethodInfo info)
     {
         return ((MethodDecl) info).element;
     }
 
-    static DeclarationInfo declaration(Annotated annotated)
+    public static DeclarationInfo declaration(Annotated annotated)
     {
         if (annotated instanceof AnnotatedType<?> type)
         {

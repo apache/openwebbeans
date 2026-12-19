@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-package org.apache.webbeans.bce;
+package org.apache.webbeans.bce.registration;
 
 import java.util.Collection;
 
@@ -36,9 +36,13 @@ import jakarta.enterprise.lang.model.declarations.MethodInfo;
 import jakarta.enterprise.lang.model.declarations.ParameterInfo;
 import jakarta.enterprise.lang.model.types.Type;
 
-record ObserverInfoImpl(ObserverMethod<?> observer, AnnotatedMethod<?> method, BeanManager manager) implements ObserverInfo
+import org.apache.webbeans.bce.model.ClassInfoImpl;
+import org.apache.webbeans.bce.model.ModelAnnotation;
+import org.apache.webbeans.bce.model.ModelTypes;
+
+public record ObserverInfoImpl(ObserverMethod<?> observer, AnnotatedMethod<?> method, BeanManager manager) implements ObserverInfo
 {
-    ObserverInfoImpl(ProcessObserverMethod<?, ?> event, BeanManager manager)
+    public ObserverInfoImpl(ProcessObserverMethod<?, ?> event, BeanManager manager)
     {
         this(event.getObserverMethod(), event.getAnnotatedMethod(), manager);
     }

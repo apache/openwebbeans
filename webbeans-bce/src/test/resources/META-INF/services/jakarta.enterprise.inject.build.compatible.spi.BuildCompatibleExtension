@@ -16,4 +16,4 @@
 # under the License.
 
 org.apache.webbeans.bce.LanguageModelTest$Verifier
-org.apache.webbeans.bce.SyntheticComponentsTest$Extension
+org.apache.webbeans.bce.synthetic.SyntheticComponentsTest$Extension

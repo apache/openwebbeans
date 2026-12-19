@@ -15,4 +15,4 @@
 # specific language governing permissions and limitations
 # under the License.
 
-org.apache.webbeans.bce.OwbBuildServices
+org.apache.webbeans.bce.model.OwbBuildServices
