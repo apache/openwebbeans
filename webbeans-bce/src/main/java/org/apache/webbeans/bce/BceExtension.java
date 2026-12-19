@@ -33,6 +33,7 @@ import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
@@ -98,6 +99,12 @@ public class BceExtension implements Extension
             return;
         }
 
+        // Invokers can obtain a BeanManager and destroy selected dependents through the parent lookup.
+        WebBeansContext context = WebBeansContext.currentInstance();
+        context.getBeanManagerImpl().setInstanceFactory(() -> new Lookup().open(context, null));
+
+        // A managed lookup ties dependent objects obtained by a creator to the synthetic bean's lifetime.
+        event.addAnnotatedType(Lookup.class, Lookup.class.getName()).add(Dependent.Literal.INSTANCE);
         DiscoveryServices services = new DiscoveryServices(event, manager, contexts);
         methods(Discovery.class).forEach(method -> method.invoke(messages, services));
         services.register();
