@@ -84,6 +84,8 @@ import org.apache.webbeans.context.CustomAlterablePassivatingContextImpl;
 import org.apache.webbeans.context.CustomPassivatingContextImpl;
 import org.apache.webbeans.context.creational.CreationalContextImpl;
 import org.apache.webbeans.decorator.DecoratorComparator;
+import org.apache.webbeans.deployment.StereoTypeModel;
+import org.apache.webbeans.deployment.stereotype.IStereoTypeModel;
 import org.apache.webbeans.event.EventImpl;
 import org.apache.webbeans.event.EventMetadataImpl;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
@@ -1003,14 +1005,16 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
-        Annotation[] annotations = stereotype.getDeclaredAnnotations();
-        Set<Annotation> set = new HashSet<>();
-
-        if(stereotype.isAnnotationPresent(Stereotype.class))
+        IStereoTypeModel model = webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName());
+        if (model instanceof StereoTypeModel)
         {
-            Collections.addAll(set, annotations);
+            return new HashSet<>(((StereoTypeModel) model).getDefinition());
         }
-
+        Set<Annotation> set = new HashSet<>();
+        if (stereotype.isAnnotationPresent(Stereotype.class))
+        {
+            Collections.addAll(set, stereotype.getDeclaredAnnotations());
+        }
         return set;
     }
 
@@ -1117,7 +1121,8 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public boolean isStereotype(Class<? extends Annotation> annotationType)
     {
-        return AnnotationUtil.hasAnnotation(annotationType.getDeclaredAnnotations(), Stereotype.class);
+        return annotationType.isAnnotationPresent(Stereotype.class)
+                || webBeansContext.getStereoTypeManager().getStereoTypeModel(annotationType.getName()) != null;
     }
 
     @Override

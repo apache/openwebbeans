@@ -401,48 +401,24 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
     {
         if (scope == null)
         {
-            Set<Class<? extends Annotation>> stereos = stereotypes;
-            if (stereos != null && stereos.size() >  0)
+            if (stereotypes != null && !stereotypes.isEmpty())
             {
-                Annotation defined = null;
-                Set<Class<? extends Annotation>> anns = stereotypes;
-                for (Class<? extends Annotation> stero : anns)
+                // A portable extension may supply a stereotype definition that differs from reflection.
+                for (Class<? extends Annotation> stereotype : stereotypes)
                 {
-                    boolean containsNormal = AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), NormalScope.class);
-                    
-                    if (AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), NormalScope.class) ||
-                            AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), Scope.class))
-                    {                        
-                        Annotation next;
-                        
-                        if(containsNormal)
+                    for (Annotation annotation : webBeansContext.getBeanManagerImpl().getStereotypeDefinition(stereotype))
+                    {
+                        if (webBeansContext.getBeanManagerImpl().isScope(annotation.annotationType()))
                         {
-                            next = AnnotationUtil.getMetaAnnotations(stero.getDeclaredAnnotations(), NormalScope.class)[0];
-                        }
-                        else
-                        {
-                            next = AnnotationUtil.getMetaAnnotations(stero.getDeclaredAnnotations(), Scope.class)[0];
-                        }
-
-                        if (defined == null)
-                        {
-                            defined = next;
-                        }
-                        else
-                        {
-                            if (!defined.equals(next))
+                            if (scope != null && scope != annotation.annotationType())
                             {
                                 throw new WebBeansConfigurationException(exceptionMessage);
                             }
+                            scope = annotation.annotationType();
                         }
                     }
                 }
-
-                if (defined != null)
-                {
-                    scope = defined.annotationType();
-                }
-                else
+                if (scope == null)
                 {
                     scope = Dependent.class;
                 }
