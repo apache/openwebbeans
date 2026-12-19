@@ -60,6 +60,30 @@ mvn clean install
 </dependency>
 ```
 
+### Build Compatible Extensions
+
+To run CDI 4.1 build compatible extensions during startup, add the optional
+`openwebbeans-bce` JAR alongside the matching OpenWebBeans runtime.
+The core and Java SE modules do not pull it in.
+
+```xml
+<dependency>
+    <groupId>org.apache.openwebbeans</groupId>
+    <artifactId>openwebbeans-bce</artifactId>
+    <version>${owb.version}</version>
+    <scope>runtime</scope>
+</dependency>
+```
+
+The JAR supplies both the portable extension and the CDI `BuildServices` provider.
+In a container with separate class loaders, make it visible to the CDI API class
+loader as well as OpenWebBeans. Register application extensions in
+`META-INF/services/jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension`,
+one fully qualified class name per line.
+
+Run `mvn -pl webbeans-tck -am verify` to exercise the language model verifier,
+build compatible extensions and invokers with the standalone CDI TCK.
+
 ### Web / Servlet Integration
 
 ```xml
@@ -117,6 +141,7 @@ mvn clean install
 OWB is modularly built — a full CDI container in under 1 MB total. Available modules include:
 
 - `openwebbeans-impl` — core CDI container implementation
+- `openwebbeans-bce` — optional CDI build compatible extension support
 - `openwebbeans-spi` — SPI interfaces
 - `openwebbeans-web` — Servlet / web container integration
 - `openwebbeans-jsf` — Jakarta Faces integration

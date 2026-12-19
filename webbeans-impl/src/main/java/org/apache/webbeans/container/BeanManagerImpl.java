@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Supplier;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -90,6 +91,7 @@ import org.apache.webbeans.context.CustomAlterablePassivatingContextImpl;
 import org.apache.webbeans.context.CustomPassivatingContextImpl;
 import org.apache.webbeans.context.creational.CreationalContextImpl;
 import org.apache.webbeans.decorator.DecoratorComparator;
+import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.event.EventImpl;
 import org.apache.webbeans.event.EventMetadataImpl;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
@@ -155,6 +157,7 @@ public class BeanManagerImpl implements BeanManager, Referenceable
 
     /**Injection resolver instance*/
     private InjectionResolver injectionResolver;
+    private Supplier<Instance<Object>> instanceFactory;
 
     /**
      * This list contains additional qualifiers which got set via the
@@ -351,7 +354,12 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public Instance<Object> createInstance()
     {
-        return OwbCDI.current().select(DefaultLiteral.INSTANCE);
+        return instanceFactory == null ? OwbCDI.current().select(DefaultLiteral.INSTANCE) : instanceFactory.get();
+    }
+
+    public void setInstanceFactory(Supplier<Instance<Object>> factory)
+    {
+        instanceFactory = factory;
     }
 
     /**
@@ -1009,14 +1017,15 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
-        Annotation[] annotations = stereotype.getDeclaredAnnotations();
-        Set<Annotation> set = new HashSet<>();
-
-        if(stereotype.isAnnotationPresent(Stereotype.class))
+        if (webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName()) instanceof StereoTypeModel model)
         {
-            Collections.addAll(set, annotations);
+            return new HashSet<>(model.getDefinition());
         }
-
+        Set<Annotation> set = new HashSet<>();
+        if (stereotype.isAnnotationPresent(Stereotype.class))
+        {
+            Collections.addAll(set, stereotype.getDeclaredAnnotations());
+        }
         return set;
     }
 
@@ -1123,7 +1132,8 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public boolean isStereotype(Class<? extends Annotation> annotationType)
     {
-        return AnnotationUtil.hasAnnotation(annotationType.getDeclaredAnnotations(), Stereotype.class);
+        return annotationType.isAnnotationPresent(Stereotype.class)
+                || webBeansContext.getStereoTypeManager().getStereoTypeModel(annotationType.getName()) != null;
     }
 
     @Override
@@ -1620,6 +1630,7 @@ public class BeanManagerImpl implements BeanManager, Referenceable
 
     public void clear()
     {
+        instanceFactory = null;
         additionalAnnotatedTypes.clear();
         additionalQualifiers.clear();
         additionalScopes.clear();

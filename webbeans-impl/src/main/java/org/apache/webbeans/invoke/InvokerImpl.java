@@ -18,21 +18,19 @@
  */
 package org.apache.webbeans.invoke;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.List;
 
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.spi.AnnotatedMethod;
-import jakarta.enterprise.inject.spi.AnnotatedParameter;
-import jakarta.enterprise.inject.spi.AnnotatedType;
-import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.enterprise.invoke.Invoker;
 
 import org.apache.webbeans.component.AbstractOwbBean;
+import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
-import org.apache.webbeans.inject.impl.InjectionPointFactory;
+import org.apache.webbeans.util.ExceptionUtil;
 
 /**
  * Invoker that delegates to {@link Method#invoke}, optionally performing CDI lookups.
@@ -40,92 +38,57 @@ import org.apache.webbeans.inject.impl.InjectionPointFactory;
 public final class InvokerImpl<X> implements Invoker<X, Object>
 {
     private final AbstractOwbBean<?> bean;
-    private final AnnotatedType<X> annotatedBeanClass;
-    private final AnnotatedMethod<? super X> annotatedMethod;
     private final Method javaMethod;
     private final boolean instanceLookup;
-    private final boolean[] argumentLookup;
+    private final InjectionPoint[] argumentLookups;
 
-    InvokerImpl(AbstractOwbBean<?> bean, AnnotatedType<X> annotatedBeanClass,
-                AnnotatedMethod<? super X> annotatedMethod, Method javaMethod,
-                boolean instanceLookup, boolean[] argumentLookup)
+    InvokerImpl(AbstractOwbBean<?> bean, AnnotatedMethod<? super X> method, boolean instanceLookup, boolean[] argumentLookup)
     {
         this.bean = bean;
-        this.annotatedBeanClass = annotatedBeanClass;
-        this.annotatedMethod = annotatedMethod;
-        this.javaMethod = javaMethod;
-        this.instanceLookup = instanceLookup;
-        this.argumentLookup = argumentLookup;
+        javaMethod = method.getJavaMember();
         javaMethod.setAccessible(true);
+        this.instanceLookup = instanceLookup && !Modifier.isStatic(javaMethod.getModifiers());
+        argumentLookups = new InjectionPoint[argumentLookup.length];
+        WebBeansContext context = bean.getWebBeansContext();
+        for (int i = 0; i < argumentLookup.length; i++)
+        {
+            if (argumentLookup[i])
+            {
+                argumentLookups[i] = context.getInjectionPointFactory().buildInjectionPoint(bean, method.getParameters().get(i), false);
+                context.getDeploymentValidationService().addInvokerLookup(argumentLookups[i]);
+            }
+        }
     }
 
     @Override
     public Object invoke(X instance, Object[] arguments) throws Exception
     {
-        boolean isStatic = Modifier.isStatic(javaMethod.getModifiers());
-        if (!isStatic && !instanceLookup && instance == null)
-        {
-            throw new NullPointerException("Instance must not be null");
-        }
-        int paramCount = javaMethod.getParameterCount();
-        if (arguments != null && arguments.length > paramCount)
-        {
-            throw new IllegalArgumentException("Too many arguments for " + javaMethod);
-        }
-        if (paramCount > 0 && (arguments == null || arguments.length < paramCount))
+        int count = argumentLookups.length;
+        if (count > 0 && (arguments == null || arguments.length < count))
         {
             throw new IllegalArgumentException("Too few arguments for " + javaMethod);
         }
 
-        BeanManagerImpl bm = bean.getWebBeansContext().getBeanManagerImpl();
-        Bean<?> targetBean = bean;
-
-        CreationalContext<?> targetCc = bm.createCreationalContext(targetBean);
+        BeanManagerImpl manager = bean.getWebBeansContext().getBeanManagerImpl();
+        CreationalContext<?> context = manager.createCreationalContext(bean);
         try
         {
-            Object receiver = null;
-            if (!isStatic)
+            Object receiver = instanceLookup ? manager.getReference(bean, javaMethod.getDeclaringClass(), context) : instance;
+            // CDI 4.1 section 10.2.1 requires ignoring excess arguments, including for no-arg methods.
+            Object[] args = new Object[count];
+            for (int i = 0; i < count; i++)
             {
-                if (instanceLookup)
-                {
-                    receiver = bm.getReference(targetBean, targetBean.getBeanClass(), targetCc);
-                }
-                else
-                {
-                    receiver = instance;
-                }
+                args[i] = argumentLookups[i] == null ? arguments[i] : manager.getInjectableReference(argumentLookups[i], context);
             }
-
-            Object[] args;
-            if (paramCount == 0)
-            {
-                args = new Object[0];
-            }
-            else
-            {
-                args = new Object[paramCount];
-                InjectionPointFactory ipf = new InjectionPointFactory(bean.getWebBeansContext());
-                List<? extends AnnotatedParameter<? super X>> params = annotatedMethod.getParameters();
-                for (int i = 0; i < paramCount; i++)
-                {
-                    AnnotatedParameter<? super X> ap = params.get(i);
-                    if (argumentLookup[i])
-                    {
-                        InjectionPoint ip = ipf.buildInjectionPoint(targetBean, ap, false);
-                        args[i] = bm.getInjectableReference(ip, targetCc);
-                    }
-                    else
-                    {
-                        args[i] = arguments[i];
-                    }
-                }
-            }
-
             return javaMethod.invoke(receiver, args);
+        }
+        catch (InvocationTargetException e)
+        {
+            throw ExceptionUtil.throwAsRuntimeException(e.getCause());
         }
         finally
         {
-            targetCc.release();
+            context.release();
         }
     }
 }
