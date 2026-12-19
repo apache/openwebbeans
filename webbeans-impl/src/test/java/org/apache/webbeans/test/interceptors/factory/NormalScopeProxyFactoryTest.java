@@ -61,6 +61,19 @@ import static org.junit.Assert.assertSame;
 public class NormalScopeProxyFactoryTest extends AbstractUnitTest
 {
     @Test
+    public void interfaceProxyDelegatesToString()
+    {
+        NormalScopeProxyFactory factory = new NormalScopeProxyFactory(new WebBeansContext());
+        Class<Map> proxyClass = factory.createProxyClass(getClass().getClassLoader(), Map.class);
+        Map<String, String> map = new HashMap<>();
+        Map<?, ?> proxy = factory.createProxyInstance(proxyClass, () -> map);
+
+        Assert.assertEquals("{}", proxy.toString());
+        map.put("key", "value");
+        Assert.assertEquals("{key=value}", proxy.toString());
+    }
+
+    @Test
     public void noBeanClassProxy()
     {
         final WebBeansContext webBeansContext = new WebBeansContext();

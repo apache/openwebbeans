@@ -28,6 +28,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -229,6 +230,12 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
         if (classToProxy.isInterface())
         {
             nonInterceptedMethods = classToProxy.getMethods();
+            if (!ClassUtil.isMethodDeclared(classToProxy, "toString"))
+            {
+                int index = nonInterceptedMethods.length;
+                nonInterceptedMethods = Arrays.copyOf(nonInterceptedMethods, index + 1);
+                nonInterceptedMethods[index] = webBeansContext.getSecurityService().doPrivilegedGetDeclaredMethod(Object.class, "toString");
+            }
         }
         else
         {
