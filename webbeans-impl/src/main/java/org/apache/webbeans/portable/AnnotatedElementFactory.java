@@ -367,11 +367,17 @@ public final class AnnotatedElementFactory
         }
         for (AnnotatedMethod<?> annotatedMethod: allMethods)
         {
-            if (annotatedMethod.getJavaMember().getDeclaringClass() == type && !isOverridden(annotatedMethod, filteredByName))
+            Method method = annotatedMethod.getJavaMember();
+            if (method.getDeclaringClass() == type && !isOverridden(annotatedMethod, filteredByName))
             {
                 filteredMethods.add(annotatedMethod);
                 filteredByName.computeIfAbsent(annotatedMethod.getJavaMember().getName(), k -> new ArrayList<>(2))
                     .add(annotatedMethod);
+            }
+            else if (method.isDefault() && annotatedMethod.getDeclaringType().getJavaClass() == type
+                    && !ClassUtil.isMethodImplemented(type, method.getDeclaringClass(), method.getName(), method.getParameterTypes()))
+            {
+                filteredMethods.add(annotatedMethod);
             }
         }
         return getFilteredMethods(type.getSuperclass(), allMethods, filteredMethods, filteredByName);
