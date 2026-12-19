@@ -33,25 +33,22 @@ import jakarta.enterprise.invoke.InvokerBuilder;
 import org.apache.webbeans.component.AbstractOwbBean;
 
 /**
- * {@link InvokerBuilder} for portable extensions ({@code ProcessManagedBean} / {@code ProcessSessionBean}).
+ * Shared {@link InvokerBuilder} for extension-created invokers.
  */
 public final class InvokerBuilderImpl<X> implements InvokerBuilder<Invoker<X, ?>>
 {
     private final AbstractOwbBean<?> bean;
-    private final AnnotatedType<X> annotatedBeanClass;
     private final AnnotatedMethod<? super X> annotatedMethod;
-    private final Method javaMethod;
     private final boolean[] argumentLookup;
     private boolean instanceLookup;
 
     public InvokerBuilderImpl(AbstractOwbBean<?> bean, AnnotatedType<X> annotatedBeanClass,
                               AnnotatedMethod<? super X> annotatedMethod)
     {
+        validateCreateInvoker(bean, annotatedBeanClass, annotatedMethod);
         this.bean = bean;
-        this.annotatedBeanClass = annotatedBeanClass;
         this.annotatedMethod = annotatedMethod;
-        this.javaMethod = annotatedMethod.getJavaMember();
-        this.argumentLookup = new boolean[this.javaMethod.getParameterCount()];
+        this.argumentLookup = new boolean[annotatedMethod.getJavaMember().getParameterCount()];
     }
 
     @Override
@@ -75,7 +72,7 @@ public final class InvokerBuilderImpl<X> implements InvokerBuilder<Invoker<X, ?>
     @Override
     public Invoker<X, ?> build()
     {
-        return new InvokerImpl<>(bean, annotatedBeanClass, annotatedMethod, javaMethod, instanceLookup, argumentLookup.clone());
+        return new InvokerImpl<>(bean, annotatedMethod, instanceLookup, argumentLookup);
     }
 
     /**
@@ -84,16 +81,17 @@ public final class InvokerBuilderImpl<X> implements InvokerBuilder<Invoker<X, ?>
     public static <X> void validateCreateInvoker(Bean<?> bean, AnnotatedType<X> annotatedBeanClass,
                                                  AnnotatedMethod<? super X> annotatedMethod)
     {
-        if (bean instanceof Interceptor)
+        if (bean instanceof Interceptor<?>)
         {
             throw new DeploymentException("Cannot build invoker for an interceptor: " + bean);
         }
-        if (bean instanceof Decorator)
+        if (bean instanceof Decorator<?>)
         {
             throw new DeploymentException("Cannot build invoker for a decorator: " + bean);
         }
         Method method = annotatedMethod.getJavaMember();
-        if (Modifier.isPrivate(method.getModifiers()))
+        int modifiers = method.getModifiers();
+        if (Modifier.isPrivate(modifiers))
         {
             throw new DeploymentException("Cannot build invoker for a private method: " + annotatedMethod);
         }
@@ -101,22 +99,18 @@ public final class InvokerBuilderImpl<X> implements InvokerBuilder<Invoker<X, ?>
         {
             throw new DeploymentException("Cannot build invoker for a method declared on java.lang.Object: " + annotatedMethod);
         }
-        if (!methodBelongsToBean(annotatedBeanClass, annotatedMethod))
+        Class<?> declaring = method.getDeclaringClass();
+        Class<?> target = annotatedBeanClass.getJavaClass();
+        // AnnotatedType.getMethods() may omit inherited interface methods.
+        if (!declaring.isAssignableFrom(target) || (declaring != target && declaring.isInterface() && Modifier.isStatic(modifiers)))
         {
             throw new DeploymentException("Method does not belong to bean " + bean + ": " + annotatedMethod);
         }
-    }
-
-    private static <X> boolean methodBelongsToBean(AnnotatedType<X> annotatedBeanClass, AnnotatedMethod<? super X> annotatedMethod)
-    {
-        Method target = annotatedMethod.getJavaMember();
-        for (AnnotatedMethod<? super X> candidate : annotatedBeanClass.getMethods())
+        if (declaring != target && !Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers)
+                && !declaring.getPackageName().equals(target.getPackageName()))
         {
-            if (candidate.getJavaMember().equals(target))
-            {
-                return true;
-            }
+            // JLS 8.4.8: a package-private method is not inherited by a class in another package.
+            throw new DeploymentException("Method is not inherited by bean " + bean + ": " + annotatedMethod);
         }
-        return false;
     }
 }

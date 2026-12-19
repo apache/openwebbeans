@@ -418,6 +418,7 @@ public class BeansDeployer
         }
         finally
         {
+            webBeansContext.getDeploymentValidationService().clearInvokerLookups();
             //if bootstrapping failed, it doesn't make sense to do it again
             //esp. because #addInternalBean might have been called already and would cause an exception in the next run
             deployed = true;
@@ -1118,6 +1119,7 @@ public class BeansDeployer
 
         decoratorsManager.validateDecoratorClasses();
         interceptorsManager.validateInterceptorClasses();
+        webBeansContext.getDeploymentValidationService().validateInvokerLookups();
 
         //Adding decorators to validate
         Set<Decorator<?>> decorators = decoratorsManager.getDecorators();
