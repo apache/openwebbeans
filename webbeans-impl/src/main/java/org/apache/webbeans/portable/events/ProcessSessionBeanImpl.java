@@ -95,7 +95,6 @@ public class ProcessSessionBeanImpl<X> extends ProcessBeanImpl<Object> implement
         {
             throw new DeploymentException("Cannot create invoker for bean: " + getBean());
         }
-        InvokerBuilderImpl.validateCreateInvoker(getBean(), annotatedBeanClass, method);
         return new InvokerBuilderImpl<>((AbstractOwbBean<?>) getBean(), annotatedBeanClass, method);
     }
 
