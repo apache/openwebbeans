@@ -60,6 +60,20 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
     /** the Method[] for all protected methods. We need to invoke them via reflection. */
     public static final String FIELD_PROTECTED_METHODS = "owbProtectedMethods";
 
+    private static final Method OBJECT_TO_STRING;
+
+    static
+    {
+        try
+        {
+            OBJECT_TO_STRING = Object.class.getMethod("toString");
+        }
+        catch (NoSuchMethodException e)
+        {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * Caches the proxy classes for each bean.
      * We need this to prevent filling up the ClassLoaders by
@@ -222,23 +236,17 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
      */
     private static Method[] withToString(Method[] interfaceMethods)
     {
-        for (Method method : interfaceMethods)
+        for (int i = 0; i < interfaceMethods.length; i++)
         {
-            if ("toString".equals(method.getName()) && method.getParameterCount() == 0)
+            Method method = interfaceMethods[i];
+            if (method.getParameterCount() == 0 && "toString".equals(method.getName()))
             {
                 return interfaceMethods;
             }
         }
 
         Method[] methods = Arrays.copyOf(interfaceMethods, interfaceMethods.length + 1);
-        try
-        {
-            methods[interfaceMethods.length] = Object.class.getMethod("toString");
-        }
-        catch (NoSuchMethodException e)
-        {
-            throw new IllegalStateException(e);
-        }
+        methods[interfaceMethods.length] = OBJECT_TO_STRING;
         return methods;
     }
 
