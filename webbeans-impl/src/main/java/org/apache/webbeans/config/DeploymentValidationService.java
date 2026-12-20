@@ -49,7 +49,7 @@ import org.apache.webbeans.portable.InjectionTargetImpl;
 public class DeploymentValidationService
 {
     private WebBeansContext webBeansContext;
-    private final List<InjectionPoint> invokerLookups = new ArrayList<>();
+    private volatile List<InjectionPoint> invokerLookups = new ArrayList<>();
 
     /**
      * Classes which are allowed to be proxies despite having a non-private, non-static final method
@@ -65,7 +65,12 @@ public class DeploymentValidationService
     // Lookups must be resolved only after all beans, including synthetic beans, have been registered.
     public void addInvokerLookup(InjectionPoint lookup)
     {
-        invokerLookups.add(lookup);
+        // A retained builder can still create invokers after deployment.
+        List<InjectionPoint> pending = invokerLookups;
+        if (pending != null)
+        {
+            pending.add(lookup);
+        }
     }
 
     void validateInvokerLookups()
@@ -75,7 +80,7 @@ public class DeploymentValidationService
 
     void clearInvokerLookups()
     {
-        invokerLookups.clear();
+        invokerLookups = null;
     }
 
     /**

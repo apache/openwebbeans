@@ -19,6 +19,7 @@
 package org.apache.webbeans.test.portable.events;
 
 import java.io.IOException;
+import java.util.List;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
@@ -28,6 +29,7 @@ import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessManagedBean;
 import jakarta.enterprise.invoke.Invoker;
+import jakarta.enterprise.invoke.InvokerBuilder;
 
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 import org.apache.webbeans.test.AbstractUnitTest;
@@ -56,6 +58,23 @@ public class PortableInvokerTest extends AbstractUnitTest
         IOException failure = new IOException();
         assertSame(failure, assertThrows(IOException.class, () -> extension.invoker.invoke(null, new Object[]{null, failure})));
         assertEquals(2, Argument.destroyedCount);
+    }
+
+    @Test
+    public void invokersBuiltAfterStartupDoNotQueueLookupsForValidation() throws Exception
+    {
+        Invokers extension = new Invokers();
+        addExtension(extension);
+        startContainer(Service.class, Argument.class);
+
+        Argument result = (Argument) extension.builder.build().invoke(null, new Object[]{null, null});
+        assertTrue(result.destroyed);
+
+        var validation = getWebBeansContext().getDeploymentValidationService();
+        var field = validation.getClass().getDeclaredField("invokerLookups");
+        field.setAccessible(true);
+        List<?> pending = (List<?>) field.get(validation);
+        assertTrue(pending == null || pending.isEmpty());
     }
 
     @Test
@@ -89,12 +108,14 @@ public class PortableInvokerTest extends AbstractUnitTest
 
     public static class Invokers implements Extension
     {
+        private InvokerBuilder<Invoker<Service, ?>> builder;
         private Invoker<Service, ?> invoker;
 
         void register(@Observes ProcessManagedBean<Service> event, BeanManager manager)
         {
-            invoker = event.createInvoker(manager.createAnnotatedType(Contract.class).getMethods().iterator().next())
-                    .withInstanceLookup().withArgumentLookup(0).build();
+            builder = event.createInvoker(manager.createAnnotatedType(Contract.class).getMethods().iterator().next())
+                    .withInstanceLookup().withArgumentLookup(0);
+            invoker = builder.build();
         }
     }
 
