@@ -81,11 +81,11 @@ public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassI
         callable.getParameters().forEach(p -> metadata.put(parameters[p.getPosition()], p.getAnnotations()));
     }
 
-    public boolean matches(Class<? extends Annotation>[] filter)
+    public boolean matches(Collection<Class<? extends Annotation>> filter)
     {
         Set<Class<? extends Annotation>> used = new HashSet<>();
         metadata.values().stream().flatMap(Collection::stream).forEach(a -> collectAnnotations(a.annotationType(), used));
-        return Arrays.stream(filter).anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
+        return filter.stream().anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
     }
 
     // Meta-annotations count at any depth.
