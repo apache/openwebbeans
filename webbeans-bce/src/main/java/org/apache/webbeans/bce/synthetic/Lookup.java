@@ -22,16 +22,11 @@ import java.io.Serializable;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
-import java.util.Arrays;
-import java.util.Iterator;
 import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.CreationalContext;
-import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Typed;
 import jakarta.enterprise.inject.build.compatible.spi.Parameters;
@@ -137,65 +132,37 @@ class Lookup implements AutoCloseable, Serializable
         private static final long serialVersionUID = 1L;
         private final Selection<?> parent;
         private final Type type;
-        private final Annotation[] qualifiers;
 
         private Selection(Selection<?> parent, Type type, Annotation... qualifiers)
         {
             super(type, null, context(), qualifiers);
             this.parent = parent;
             this.type = type;
-            this.qualifiers = qualifiers;
         }
 
         @Override
-        public Instance<T> select(Annotation... additional)
+        public <U extends T> Instance<U> select(TypeLiteral<U> subtype, Annotation... qualifiers)
         {
-            return selectType(type, additional);
+            return new Selection<>(this, subtype.getType(), effectiveQualifiers(qualifiers));
         }
 
         @Override
-        public <U extends T> Instance<U> select(Class<U> subtype, Annotation... additional)
+        protected <U extends T> Instance<U> newSelection(Type subtype, InjectionPoint point, Annotation[] qualifiers)
         {
-            return selectType(subtype, additional);
+            return new Selection<>(this, subtype, qualifiers);
         }
 
         @Override
-        public <U extends T> Instance<U> select(TypeLiteral<U> subtype, Annotation... additional)
+        protected T create(Bean<?> bean)
         {
-            return selectType(subtype.getType(), additional);
-        }
-
-        private <U extends T> Instance<U> selectType(Type subtype, Annotation[] additional)
-        {
-            Annotation[] combined = additional.length == 0 ? qualifiers : Stream.concat(Arrays.stream(qualifiers)
-                    .filter(q -> q.annotationType() != Any.class && q != DefaultLiteral.INSTANCE), Arrays.stream(additional))
-                    .toArray(Annotation[]::new);
-            return new Selection<>(this, subtype, combined);
+            return createHandle(bean).get();
         }
 
         @Override
-        public T get()
+        @SuppressWarnings("unchecked")
+        protected Handle<T> createHandle(Bean<?> bean)
         {
-            return getHandle().get();
-        }
-
-        @Override
-        public Handle<T> getHandle()
-        {
-            return new Reference<>(this, super.getHandle().getBean());
-        }
-
-        @Override
-        public Iterable<Reference<T>> handles()
-        {
-            return () -> StreamSupport.stream(super.handles().spliterator(), false)
-                    .map(handle -> new Reference<>(this, handle.getBean())).iterator();
-        }
-
-        @Override
-        public Iterator<T> iterator()
-        {
-            return handlesStream().map(Handle::get).iterator();
+            return new Reference<>(this, (Bean<T>) bean);
         }
 
         @Override
@@ -203,20 +170,26 @@ class Lookup implements AutoCloseable, Serializable
         {
             for (Reference<?> reference : dependents)
             {
-                if (reference.value == instance)
+                if (reference.value == instance && owns(reference.selection))
                 {
-                    // Two sibling selections may have produced the same object with different disposers.
-                    for (Selection<?> owner = reference.selection; owner != null; owner = owner.parent)
-                    {
-                        if (owner == this)
-                        {
-                            reference.destroy();
-                            return;
-                        }
-                    }
+                    reference.destroy();
+                    return;
                 }
             }
             super.destroy(instance);
+        }
+
+        // Two sibling selections may have produced the same object with different disposers.
+        private boolean owns(Selection<?> selection)
+        {
+            for (Selection<?> owner = selection; owner != null; owner = owner.parent)
+            {
+                if (owner == this)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
