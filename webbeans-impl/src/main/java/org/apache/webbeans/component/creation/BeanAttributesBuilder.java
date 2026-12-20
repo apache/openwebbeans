@@ -22,6 +22,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -53,6 +54,7 @@ import org.apache.webbeans.component.BeanAttributesImpl;
 import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.ExternalScope;
+import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
@@ -403,10 +405,13 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
         {
             if (stereotypes != null && !stereotypes.isEmpty())
             {
-                // A portable extension may supply a stereotype definition that differs from reflection.
                 for (Class<? extends Annotation> stereotype : stereotypes)
                 {
-                    for (Annotation annotation : webBeansContext.getBeanManagerImpl().getStereotypeDefinition(stereotype))
+                    // Composed stereotypes can declare a scope without a direct @Stereotype marker.
+                    var registered = webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName());
+                    Collection<Annotation> definition = registered instanceof StereoTypeModel model
+                            ? model.getDefinition() : List.of(stereotype.getDeclaredAnnotations());
+                    for (Annotation annotation : definition)
                     {
                         if (webBeansContext.getBeanManagerImpl().isScope(annotation.annotationType()))
                         {
