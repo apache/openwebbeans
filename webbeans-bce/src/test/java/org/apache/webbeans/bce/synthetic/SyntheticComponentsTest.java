@@ -53,6 +53,8 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import org.apache.webbeans.bce.LanguageModelTest;
+import org.apache.webbeans.config.OpenWebBeansConfiguration;
+import org.apache.xbean.finder.filter.Filter;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -91,9 +93,26 @@ public class SyntheticComponentsTest
     }
 
     @Test
+    public void scansExtensionArchiveByDefault()
+    {
+        // Only scan the probe bean. The extension adds the other beans programmatically.
+        try (SeContainer container = SeContainerInitializer.newInstance()
+                .addProperty(Filter.class.getName(), (Filter) ArchiveBean.class.getName()::equals).initialize())
+        {
+            assertTrue(container.select(ArchiveBean.class).isResolvable());
+        }
+    }
+
+    private SeContainer startWithoutExtensionScanning()
+    {
+        return SeContainerInitializer.newInstance()
+                .addProperty(OpenWebBeansConfiguration.SCAN_EXTENSION_JARS, "false").initialize();
+    }
+
+    @Test
     public void creatorOwnsSelectionsAndHandles()
     {
-        try (SeContainer container = SeContainerInitializer.newInstance().initialize())
+        try (SeContainer container = startWithoutExtensionScanning())
         {
             Product first;
             Product second;
@@ -123,10 +142,10 @@ public class SyntheticComponentsTest
     public void extensionArchiveAndDependentLookups() throws Exception
     {
         Shared shared;
-        try (SeContainer container = SeContainerInitializer.newInstance().initialize())
+        try (SeContainer container = startWithoutExtensionScanning())
         {
             // The test archive has a service provider and no beans.xml. Only explicitly added classes are discovered.
-            assertTrue(container.select(NotScanned.class).isUnsatisfied());
+            assertTrue(container.select(ArchiveBean.class).isUnsatisfied());
             assertTrue(container.select(Resource.class).isResolvable());
             assertEquals(1, container.getBeanManager().getBeans(new TypeLiteral<Source<String>>() { }.getType()).size());
             assertTrue(container.getBeanManager().getBeans(new TypeLiteral<Source<Integer>>() { }.getType()).isEmpty());
@@ -166,7 +185,7 @@ public class SyntheticComponentsTest
     }
 
     @Dependent
-    public static class NotScanned
+    public static class ArchiveBean
     {
     }
 
