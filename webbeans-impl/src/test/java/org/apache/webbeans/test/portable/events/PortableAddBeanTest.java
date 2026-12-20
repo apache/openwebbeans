@@ -33,6 +33,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Model;
+import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.BeforeBeanDiscovery;
 import jakarta.enterprise.inject.spi.Extension;
@@ -104,6 +106,52 @@ public class PortableAddBeanTest extends AbstractUnitTest
     @CustomStereotype
     public static class StereotypedBean
     {
+    }
+
+    @Test
+    public void composedStereotypeSuppliesBeanScope()
+    {
+        startContainer(Orders.class);
+        assertEquals(ApplicationScoped.class, getBean(Orders.class).getScope());
+    }
+
+    @Test
+    public void composedStereotypeSuppliesProducerScopeWithoutOtherBeans()
+    {
+        startContainer(Factory.class);
+        assertEquals(ApplicationScoped.class, getBean(Product.class).getScope());
+    }
+
+    @Stereotype
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Audited
+    {
+    }
+
+    @Audited
+    @ApplicationScoped
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Service
+    {
+    }
+
+    @Service
+    public static class Orders
+    {
+    }
+
+    public static class Product
+    {
+    }
+
+    public static class Factory
+    {
+        @Produces
+        @Service
+        Product product()
+        {
+            return new Product();
+        }
     }
 
     @Test
