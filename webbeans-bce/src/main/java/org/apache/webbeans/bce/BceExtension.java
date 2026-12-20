@@ -26,7 +26,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
-import java.util.Set;
 
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.event.Observes;
@@ -50,23 +49,23 @@ import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessAnnotatedType;
 import jakarta.enterprise.inject.spi.ProcessBean;
 import jakarta.enterprise.inject.spi.ProcessObserverMethod;
-import jakarta.enterprise.inject.spi.ProcessSyntheticAnnotatedType;
 
 import org.apache.webbeans.bce.model.Configs.ClassConfigImpl;
 import org.apache.webbeans.bce.registration.BeanInfoImpl;
 import org.apache.webbeans.bce.registration.InvokerFactoryImpl;
 import org.apache.webbeans.bce.registration.ObserverInfoImpl;
 import org.apache.webbeans.bce.synthetic.SyntheticComponentsImpl;
+import org.apache.webbeans.portable.events.ExtensionLoader;
 import org.apache.webbeans.util.WebBeansUtil;
 
 /** Bridges the five build compatible extension phases to the CDI Full lifecycle. */
+@ExtensionLoader.AdditionalService(BuildCompatibleExtension.class)
 public class BceExtension implements Extension
 {
     private final Map<Class<? extends Annotation>, List<ExtensionMethod>> phases = new HashMap<>();
     private final List<Class<? extends AlterableContext>> contexts = new ArrayList<>();
     private final ExtensionMessages messages = new ExtensionMessages();
     private final InvokerFactoryImpl invokers = new InvokerFactoryImpl();
-    private Set<Class<?>> excluded;
 
     private List<ExtensionMethod> methods(Class<? extends Annotation> phase)
     {
@@ -96,7 +95,7 @@ public class BceExtension implements Extension
     {
         AnnotatedType<?> type = event.getAnnotatedType();
         Class<?> clazz = type.getJavaClass();
-        if (shouldVeto(event, clazz))
+        if (shouldVeto(clazz))
         {
             event.veto();
             return;
@@ -171,7 +170,6 @@ public class BceExtension implements Extension
         messages.report(event);
         phases.clear();
         contexts.clear();
-        excluded = null;
     }
 
     private boolean shouldSkip(Class<?> extension, BeanManager manager)
@@ -193,15 +191,9 @@ public class BceExtension implements Extension
         }
     }
 
-    private boolean shouldVeto(ProcessAnnotatedType<?> event, Class<?> type)
+    private boolean shouldVeto(Class<?> type)
     {
-        // Reading the scanner during BeforeBeanDiscovery would freeze discovery before extensions add stereotypes and scopes.
-        if (excluded == null)
-        {
-            excluded = DiscoveryServices.extensionArchiveClasses();
-        }
-        return (excluded.contains(type) && !(event instanceof ProcessSyntheticAnnotatedType<?>))
-                || BuildCompatibleExtension.class.isAssignableFrom(type)
+        return BuildCompatibleExtension.class.isAssignableFrom(type)
                 || SyntheticBeanCreator.class.isAssignableFrom(type)
                 || SyntheticBeanDisposer.class.isAssignableFrom(type)
                 || SyntheticObserver.class.isAssignableFrom(type)

@@ -18,17 +18,22 @@
  */
 package org.apache.webbeans.bce;
 
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
 
+import org.apache.webbeans.config.OpenWebBeansConfiguration;
+import org.apache.webbeans.config.WebBeansContext;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -58,9 +63,28 @@ public class BceExtensionTest
         URL library = jar.toUri().toURL();
         try (URLClassLoader loader = new URLClassLoader(new URL[]{directory, library}, null))
         {
-            assertEquals(List.of(directory), DiscoveryServices.implicitExtensionArchives(loader, Set.of(directory)));
+            Properties properties = new Properties();
+            properties.setProperty(OpenWebBeansConfiguration.SCAN_EXTENSION_JARS, "false");
+            WebBeansContext context = new WebBeansContext(Map.of(), properties);
+            Set<URL> archives = context.getBeanArchiveService().getRegisteredBeanArchives();
+            archives.add(directory);
+            archives.add(library);
+            var extensions = context.getExtensionLoader();
+            extensions.loadExtensionServices(loader);
+            assertEquals(Set.of(), extensions.getExtensionJars());
+
+            extensions.addExtensions(List.of(new BceExtension()));
+            extensions.loadExtensionServices(loader);
+            assertEquals(Set.of(directory, library), extensions.getExtensionJars());
+
+            extensions.getExtensionJars().clear();
+            URL jarRoot = URI.create("jar:" + library + "!/").toURL();
+            archives.remove(library);
+            archives.add(jarRoot);
             URL descriptor = Files.createFile(webInf.resolve("beans.xml")).toUri().toURL();
-            assertEquals(List.of(library), DiscoveryServices.implicitExtensionArchives(loader, Set.of(directory, descriptor, library)));
+            archives.add(descriptor);
+            extensions.loadExtensionServices(loader);
+            assertEquals(Set.of(jarRoot), extensions.getExtensionJars());
         }
     }
 }
