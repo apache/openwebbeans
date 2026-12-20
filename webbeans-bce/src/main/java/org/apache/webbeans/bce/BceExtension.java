@@ -20,7 +20,6 @@ package org.apache.webbeans.bce;
 
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -104,8 +103,7 @@ public class BceExtension implements Extension
         ClassConfigImpl config = null;
         for (ExtensionMethod callback : methods(Enhancement.class))
         {
-            Enhancement filter = callback.method().getAnnotation(Enhancement.class);
-            if (Arrays.stream(filter.types()).noneMatch(t -> t == clazz || filter.withSubtypes() && t.isAssignableFrom(clazz)))
+            if (!callback.matches(clazz))
             {
                 continue;
             }
@@ -113,10 +111,7 @@ public class BceExtension implements Extension
             {
                 config = new ClassConfigImpl(type);
             }
-            if (filter.withAnnotations().length == 0 || config.info().matches(filter.withAnnotations()))
-            {
-                callback.enhance(messages, config);
-            }
+            callback.enhance(messages, config);
         }
         if (config != null && config.isModified())
         {

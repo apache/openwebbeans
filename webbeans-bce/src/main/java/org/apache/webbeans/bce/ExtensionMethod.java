@@ -56,11 +56,13 @@ import jakarta.enterprise.lang.model.declarations.FieldInfo;
 import jakarta.enterprise.lang.model.declarations.MethodInfo;
 import jakarta.interceptor.Interceptor;
 
+import org.apache.webbeans.bce.model.Configs.ClassConfigImpl;
 import org.apache.webbeans.bce.model.ModelTypes;
 import org.apache.webbeans.util.ClassUtil;
 
-/** Resolve the phase and the single element parameter before any matching takes place. */
-record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<?> element, int priority)
+/** Resolve each callback's parameters and filters once during discovery. */
+record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<?> element, int priority,
+                       List<Class<?>> types, boolean withSubtypes, List<Class<? extends Annotation>> withAnnotations)
 {
     private static final Map<Class<? extends Annotation>, Set<Class<?>>> SERVICES = Map.of(
             Discovery.class, Set.of(ScannedClasses.class, MetaAnnotations.class, Messages.class),
@@ -73,6 +75,20 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
             Enhancement.class, Set.of(ClassConfig.class, ClassInfo.class, MethodConfig.class, MethodInfo.class, FieldConfig.class, FieldInfo.class),
             Registration.class, Set.of(BeanInfo.class, InterceptorInfo.class, ObserverInfo.class));
 
+    private static ExtensionMethod of(BuildCompatibleExtension extension, Method method, Annotation phase)
+    {
+        Class<?> element = validate(method, phase.annotationType());
+        Priority order = method.getAnnotation(Priority.class);
+        int priority = order == null ? Interceptor.Priority.APPLICATION + 500 : order.value();
+        if (phase instanceof Enhancement filter)
+        {
+            return new ExtensionMethod(extension, method, element, priority,
+                    List.of(filter.types()), filter.withSubtypes(), List.of(filter.withAnnotations()));
+        }
+        List<Class<?>> types = phase instanceof Registration filter ? List.of(filter.types()) : List.of();
+        return new ExtensionMethod(extension, method, element, priority, types, false, List.of());
+    }
+
     static void collect(BuildCompatibleExtension extension, Map<Class<? extends Annotation>, List<ExtensionMethod>> phases)
     {
         for (Method method : extension.getClass().getMethods())
@@ -83,12 +99,10 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
             }
             for (Class<? extends Annotation> phase : SERVICES.keySet())
             {
-                if (method.isAnnotationPresent(phase))
+                Annotation annotation = method.getAnnotation(phase);
+                if (annotation != null)
                 {
-                    Class<?> element = validate(method, phase);
-                    Priority priority = method.getAnnotation(Priority.class);
-                    phases.computeIfAbsent(phase, k -> new ArrayList<>()).add(
-                            new ExtensionMethod(extension, method, element, priority == null ? Interceptor.Priority.APPLICATION + 500 : priority.value()));
+                    phases.computeIfAbsent(phase, k -> new ArrayList<>()).add(of(extension, method, annotation));
                 }
             }
         }
@@ -120,8 +134,17 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
         return element;
     }
 
-    void enhance(Messages messages, ClassConfig config)
+    boolean matches(Class<?> type)
     {
+        return withSubtypes ? types.stream().anyMatch(t -> t.isAssignableFrom(type)) : types.contains(type);
+    }
+
+    void enhance(Messages messages, ClassConfigImpl config)
+    {
+        if (!withAnnotations.isEmpty() && !config.info().matches(withAnnotations))
+        {
+            return;
+        }
         if (element == ClassConfig.class || element == ClassInfo.class)
         {
             invoke(messages, config, config.info());
@@ -143,8 +166,7 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
         {
             return false;
         }
-        List<Class<?>> expected = Arrays.asList(method.getAnnotation(Registration.class).types());
-        return bean.getTypes().stream().map(ClassUtil::getClazz).anyMatch(expected::contains);
+        return bean.getTypes().stream().map(ClassUtil::getClazz).anyMatch(types::contains);
     }
 
     boolean matches(ObserverMethod<?> observer)
@@ -154,7 +176,7 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
             return false;
         }
         Class<?> type = ClassUtil.getClazz(observer.getObservedType());
-        return Arrays.stream(method.getAnnotation(Registration.class).types()).anyMatch(t -> t.isAssignableFrom(type));
+        return types.stream().anyMatch(t -> t.isAssignableFrom(type));
     }
 
     void invoke(Messages messages, Object... supplied)
