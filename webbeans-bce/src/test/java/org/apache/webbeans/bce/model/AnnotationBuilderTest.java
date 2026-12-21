@@ -25,6 +25,8 @@ import java.io.ObjectOutputStream;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.lang.reflect.Proxy;
+import java.util.List;
 
 import jakarta.enterprise.inject.build.compatible.spi.AnnotationBuilder;
 import jakarta.enterprise.lang.model.AnnotationInfo;
@@ -94,6 +96,32 @@ public class AnnotationBuilderTest
         assertFalse(ModelAnnotation.of(actual).hasMember("extra"));
         assertEquals(ModelAnnotation.of(expected), ModelAnnotation.of(actual));
         assertThrows(IllegalStateException.class, () -> AnnotationBuilder.of(Config.class).build());
+    }
+
+    @Test
+    public void missingClassOnlyAffectsItsOwnMember()
+    {
+        Config config = (Config) Proxy.newProxyInstance(Config.class.getClassLoader(), new Class<?>[]{Config.class}, (proxy, method, args) ->
+        {
+            if (method.getName().equals("value"))
+            {
+                throw new TypeNotPresentException("missing.Optional", null);
+            }
+            return method.invoke(Example.class.getAnnotation(Config.class), args);
+        });
+        var annotations = ModelAnnotation.of(List.of(config, Config.class.getAnnotation(Retention.class)));
+        assertEquals("RUNTIME", annotations.get(1).value().asEnumConstant());
+        AnnotationInfo info = annotations.get(0);
+        assertTrue(info.hasMember("value"));
+        assertTrue(info.member("enabled").asBoolean());
+        assertThrows(TypeNotPresentException.class, () -> info.value().asType());
+        assertThrows(TypeNotPresentException.class, () -> info.members().get("value").asType());
+    }
+
+    @Test
+    public void canInspectJdkFieldsWithEncapsulatedAnnotations()
+    {
+        new ClassInfoImpl(Thread.class).fields().forEach(field -> field.annotations());
     }
 
     @Test

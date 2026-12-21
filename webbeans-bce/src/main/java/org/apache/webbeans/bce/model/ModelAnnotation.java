@@ -21,6 +21,7 @@ package org.apache.webbeans.bce.model;
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Array;
+import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -47,7 +48,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
         Map<String, AnnotationMember> members = new HashMap<>();
         for (Method method : annotation.annotationType().getDeclaredMethods())
         {
-            members.put(method.getName(), new Value(read(method, annotation)));
+            members.put(method.getName(), read(method, annotation));
         }
         return new ModelAnnotation(annotation.annotationType(), Map.copyOf(members));
     }
@@ -57,7 +58,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
         return annotations.stream().map(ModelAnnotation::of).toList();
     }
 
-    private static Object read(Method method, Annotation annotation)
+    private static Value read(Method method, Annotation annotation)
     {
         try
         {
@@ -65,11 +66,16 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
             {
                 method.setAccessible(true);
             }
-            return method.invoke(annotation);
+            return new Value(method.invoke(annotation));
+        }
+        catch (InaccessibleObjectException e)
+        {
+            return new Value(e);
         }
         catch (ReflectiveOperationException e)
         {
-            throw new IllegalStateException("Cannot read " + method, e);
+            // Keep failures local to the member, e.g. a class literal missing at runtime.
+            return new Value(e.getCause() instanceof RuntimeException cause ? cause : new IllegalStateException("Cannot read " + method, e));
         }
     }
 
@@ -119,7 +125,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
             // OWB derives passivation ids from the qualifiers, so the member order must be stable across JVMs.
             case "toString" -> "@" + name() + new TreeMap<>(members);
             case "equals" -> type.isInstance(args[0]) && Arrays.stream(type.getDeclaredMethods())
-                    .allMatch(m -> Objects.deepEquals(value(m), read(m, (Annotation) args[0])));
+                    .allMatch(m -> Objects.deepEquals(value(m), read(m, (Annotation) args[0]).value()));
             case "hashCode" -> Arrays.stream(type.getDeclaredMethods())
                     .mapToInt(m -> (127 * m.getName().hashCode()) ^ member(m.getName()).hashCode()).sum();
             default -> copy(value(method));
@@ -128,7 +134,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
 
     private Object value(Method method)
     {
-        return ((Value) member(method.getName())).value;
+        return ((Value) member(method.getName())).value();
     }
 
     public static Object copy(Object value)
@@ -150,10 +156,19 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
                 Long.class, Kind.LONG, Float.class, Kind.FLOAT, Double.class, Kind.DOUBLE, Character.class, Kind.CHAR,
                 String.class, Kind.STRING, Class.class, Kind.CLASS);
 
+        public Object value()
+        {
+            if (value instanceof RuntimeException failure)
+            {
+                throw failure;
+            }
+            return value;
+        }
+
         @Override
         public Kind kind()
         {
-            if (value.getClass().isArray())
+            if (value().getClass().isArray())
             {
                 return Kind.ARRAY;
             }
@@ -166,7 +181,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
 
         private <T> T as(Class<T> expected)
         {
-            if (!expected.isInstance(value))
+            if (!expected.isInstance(value()))
             {
                 throw new IllegalStateException("Expected " + expected.getName() + ", got " + kind());
             }
