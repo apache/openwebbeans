@@ -109,6 +109,17 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
         return (Annotation) Proxy.newProxyInstance(data.type.getClassLoader(), new Class<?>[]{data.type}, data);
     }
 
+    // Qualifier literals can override toString(), and reflection does not guarantee member order.
+    public static String identifier(Annotation annotation)
+    {
+        Map<String, String> members = new TreeMap<>();
+        for (Method method : annotation.annotationType().getDeclaredMethods())
+        {
+            members.put(method.getName(), read(method, annotation).identifier());
+        }
+        return annotation.annotationType().getName() + members;
+    }
+
     public static Annotation marker(Class<? extends Annotation> type)
     {
         return toAnnotation(OwbBuildServices.build(type, Map.of()));
@@ -293,6 +304,23 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
         {
             // Arrays.deepHashCode handles all eight primitive arrays as well as reference arrays.
             return Arrays.deepHashCode(new Object[]{value}) - 31;
+        }
+
+        private String identifier()
+        {
+            if (value instanceof Annotation nested)
+            {
+                return ModelAnnotation.identifier(nested);
+            }
+            if (value instanceof Enum<?> constant)
+            {
+                return constant.name();
+            }
+            if (value.getClass().isArray())
+            {
+                return IntStream.range(0, Array.getLength(value)).mapToObj(i -> new Value(Array.get(value, i)).identifier()).toList().toString();
+            }
+            return value instanceof RuntimeException ? value.getClass().getName() : value.toString();
         }
 
         @Override
