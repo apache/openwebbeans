@@ -22,6 +22,7 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -53,6 +54,7 @@ import org.apache.webbeans.component.BeanAttributesImpl;
 import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.ExternalScope;
+import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
@@ -401,48 +403,27 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
     {
         if (scope == null)
         {
-            Set<Class<? extends Annotation>> stereos = stereotypes;
-            if (stereos != null && stereos.size() >  0)
+            if (stereotypes != null && !stereotypes.isEmpty())
             {
-                Annotation defined = null;
-                Set<Class<? extends Annotation>> anns = stereotypes;
-                for (Class<? extends Annotation> stero : anns)
+                for (Class<? extends Annotation> stereotype : stereotypes)
                 {
-                    boolean containsNormal = AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), NormalScope.class);
-                    
-                    if (AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), NormalScope.class) ||
-                            AnnotationUtil.hasMetaAnnotation(stero.getDeclaredAnnotations(), Scope.class))
-                    {                        
-                        Annotation next;
-                        
-                        if(containsNormal)
+                    // Composed stereotypes can declare a scope without a direct @Stereotype marker.
+                    var registered = webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName());
+                    Collection<Annotation> definition = registered instanceof StereoTypeModel model
+                            ? model.getDefinition() : List.of(stereotype.getDeclaredAnnotations());
+                    for (Annotation annotation : definition)
+                    {
+                        if (webBeansContext.getBeanManagerImpl().isScope(annotation.annotationType()))
                         {
-                            next = AnnotationUtil.getMetaAnnotations(stero.getDeclaredAnnotations(), NormalScope.class)[0];
-                        }
-                        else
-                        {
-                            next = AnnotationUtil.getMetaAnnotations(stero.getDeclaredAnnotations(), Scope.class)[0];
-                        }
-
-                        if (defined == null)
-                        {
-                            defined = next;
-                        }
-                        else
-                        {
-                            if (!defined.equals(next))
+                            if (scope != null && scope != annotation.annotationType())
                             {
                                 throw new WebBeansConfigurationException(exceptionMessage);
                             }
+                            scope = annotation.annotationType();
                         }
                     }
                 }
-
-                if (defined != null)
-                {
-                    scope = defined.annotationType();
-                }
-                else
+                if (scope == null)
                 {
                     scope = Dependent.class;
                 }

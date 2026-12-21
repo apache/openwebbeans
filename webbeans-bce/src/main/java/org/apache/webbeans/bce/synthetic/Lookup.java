@@ -1,0 +1,284 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.webbeans.bce.synthetic;
+
+import java.io.Serializable;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.concurrent.ConcurrentLinkedDeque;
+
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.spi.CreationalContext;
+import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.Typed;
+import jakarta.enterprise.inject.build.compatible.spi.Parameters;
+import jakarta.enterprise.inject.build.compatible.spi.SyntheticBeanDisposer;
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.InjectionPoint;
+import jakarta.enterprise.util.TypeLiteral;
+
+import org.apache.webbeans.annotation.DefaultLiteral;
+import org.apache.webbeans.component.InjectionPointBean;
+import org.apache.webbeans.config.WebBeansContext;
+import org.apache.webbeans.context.creational.CreationalContextImpl;
+import org.apache.webbeans.inject.impl.InjectionPointFactory;
+import org.apache.webbeans.inject.impl.InjectionPointImpl;
+import org.apache.webbeans.inject.instance.InstanceImpl;
+
+/**
+ * Owns the dependent objects of a synthetic creator or disposer. An explicit
+ * BeanManager lookup uses the same selection tree with manual destruction.
+ */
+@Typed(Lookup.class)
+class Lookup implements AutoCloseable, Serializable
+{
+    private static final long serialVersionUID = 1L;
+
+    private final ConcurrentLinkedDeque<Reference<?>> dependents = new ConcurrentLinkedDeque<>();
+    private transient WebBeansContext webBeansContext;
+    private transient InjectionPoint point;
+    private Disposal<?> disposal;
+
+    Instance<Object> open(CreationalContext<?> owner, boolean dependent)
+    {
+        CreationalContextImpl<?> context = (CreationalContextImpl<?>) owner;
+        InjectionPoint point = dependent ? context.getInjectionPoint() : null;
+        if (dependent && point == null)
+        {
+            point = InjectionPointFactory.getVirtualInjectionPoint(context.getBean());
+        }
+        else if (point != null && point.getType() instanceof ParameterizedType type && type.getRawType() == Instance.class)
+        {
+            point = new InjectionPointImpl(point.getBean(), type.getActualTypeArguments()[0], point.getQualifiers(),
+                    point.getAnnotated(), point.getMember(), point.isDelegate(), point.isTransient());
+        }
+        return open(context.getWebBeansContext(), point);
+    }
+
+    Instance<Object> open(WebBeansContext context, InjectionPoint point)
+    {
+        this.webBeansContext = context;
+        this.point = point;
+        return new Selection<>(null, Object.class, DefaultLiteral.INSTANCE);
+    }
+
+    private WebBeansContext context()
+    {
+        return webBeansContext == null ? WebBeansContext.currentInstance() : webBeansContext;
+    }
+
+    <T> void disposeWith(T product, Class<? extends SyntheticBeanDisposer<T>> disposer, Parameters params)
+    {
+        disposal = new Disposal<>(product, disposer, params);
+    }
+
+    private record Disposal<T>(T product, Class<? extends SyntheticBeanDisposer<T>> disposer, Parameters params)
+            implements Serializable
+    {
+        void run(WebBeansContext context)
+        {
+            try (Lookup lookup = new Lookup())
+            {
+                SyntheticComponentsImpl.instantiate(disposer).dispose(product, lookup.open(context, null), params);
+            }
+        }
+    }
+
+    @PreDestroy
+    @Override
+    public void close()
+    {
+        try
+        {
+            // The product's dependencies must still be usable during disposal.
+            if (disposal != null)
+            {
+                Disposal<?> callback = disposal;
+                disposal = null;
+                callback.run(context());
+            }
+        }
+        finally
+        {
+            Reference<?> reference;
+            while ((reference = dependents.pollLast()) != null)
+            {
+                reference.release();
+            }
+        }
+    }
+
+    // Reuse OWB resolution and validation. Each acquired reference has its own lifecycle.
+    private final class Selection<T> extends InstanceImpl<T>
+    {
+        private static final long serialVersionUID = 1L;
+        private final Selection<?> parent;
+        private final Type type;
+
+        private Selection(Selection<?> parent, Type type, Annotation... qualifiers)
+        {
+            super(type, null, context(), qualifiers);
+            this.parent = parent;
+            this.type = type;
+        }
+
+        @Override
+        public <U extends T> Instance<U> select(TypeLiteral<U> subtype, Annotation... qualifiers)
+        {
+            return new Selection<>(this, subtype.getType(), effectiveQualifiers(qualifiers));
+        }
+
+        @Override
+        protected <U extends T> Instance<U> newSelection(Type subtype, InjectionPoint point, Annotation[] qualifiers)
+        {
+            return new Selection<>(this, subtype, qualifiers);
+        }
+
+        @Override
+        protected T create(Bean<?> bean)
+        {
+            return createHandle(bean).get();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        protected Handle<T> createHandle(Bean<?> bean)
+        {
+            return new Reference<>(this, (Bean<T>) bean);
+        }
+
+        @Override
+        public void destroy(T instance)
+        {
+            for (Reference<?> reference : dependents)
+            {
+                if (reference.value == instance && owns(reference.selection))
+                {
+                    reference.destroy();
+                    return;
+                }
+            }
+            super.destroy(instance);
+        }
+
+        // Two sibling selections may have produced the same object with different disposers.
+        private boolean owns(Selection<?> selection)
+        {
+            for (Selection<?> owner = selection; owner != null; owner = owner.parent)
+            {
+                if (owner == this)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private final class Reference<T> implements Instance.Handle<T>, Serializable
+    {
+        private static final long serialVersionUID = 1L;
+
+        // Only the product and its creational context are needed after passivation.
+        private final transient Selection<T> selection;
+        private final transient Bean<T> bean;
+        private CreationalContext<?> context;
+        private T value;
+        private boolean destroyed;
+
+        private Reference(Selection<T> selection, Bean<T> bean)
+        {
+            this.selection = selection;
+            this.bean = bean;
+        }
+
+        @Override
+        public Bean<T> getBean()
+        {
+            return bean;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public T get()
+        {
+            if (destroyed)
+            {
+                throw new IllegalStateException("Handle was destroyed");
+            }
+            if (bean instanceof InjectionPointBean)
+            {
+                return (T) point;
+            }
+            if (context == null)
+            {
+                var manager = context().getBeanManagerImpl();
+                var creation = manager.createCreationalContext(bean);
+                try
+                {
+                    value = (T) manager.getReference(bean, selection.type, creation);
+                    context = creation;
+                    if (value != null && bean.getScope() == Dependent.class)
+                    {
+                        dependents.add(this);
+                    }
+                }
+                finally
+                {
+                    if (value == null)
+                    {
+                        creation.release();
+                    }
+                }
+            }
+            return value;
+        }
+
+        @Override
+        public void destroy()
+        {
+            if (!destroyed && value != null)
+            {
+                if (bean.getScope() != Dependent.class)
+                {
+                    destroyed = true;
+                    selection.destroy(value);
+                }
+                else if (dependents.remove(this))
+                {
+                    release();
+                }
+            }
+        }
+
+        private void release()
+        {
+            destroyed = true;
+            context.release();
+        }
+
+        @Override
+        public void close()
+        {
+            destroy();
+        }
+    }
+}

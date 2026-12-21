@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 
 import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.WebBeansContext;
@@ -66,6 +67,33 @@ public class DefaultBeanArchiveService implements BeanArchiveService
 
     private UrlSet registeredBeanArchives = new UrlSet();
 
+    /** CDI 4.1 section 24.1 excludes extension archives without beans.xml from implicit discovery. */
+    public static List<URL> implicitServiceArchives(ClassLoader loader, String resource, Set<URL> archives)
+    {
+        Set<String> roots = loader.resources(resource).map(DefaultBeanArchiveService::archivePath)
+                .filter(path -> path.endsWith(resource))
+                .map(path -> stripTrailingSlash(path.substring(0, path.length() - resource.length())))
+                .collect(Collectors.toSet());
+        if (roots.isEmpty())
+        {
+            return List.of();
+        }
+
+        // Descriptor-backed archives are registered by beans.xml URL, except for merged WAR classes.
+        boolean webDescriptor = archives.stream().anyMatch(url -> url.toExternalForm().endsWith("WEB-INF/beans.xml"));
+        return archives.stream().filter(url -> roots.contains(stripTrailingSlash(archivePath(url))))
+                .filter(url -> !webDescriptor || !isWebClasses(url.toExternalForm())).toList();
+    }
+
+    private static String archivePath(URL url)
+    {
+        return "jar".equals(url.getProtocol()) ? url.getFile() : url.toExternalForm();
+    }
+
+    private static boolean isWebClasses(String location)
+    {
+        return location.contains(WEB_INF_CLASSES) || location.contains(WEB_INF_CLASSES_MAVEN);
+    }
 
     @Override
     public BeanArchiveInformation getBeanArchiveInformation(URL beanArchiveUrl)
@@ -102,8 +130,7 @@ public class DefaultBeanArchiveService implements BeanArchiveService
 
         }
 
-        if (bdaInfo == null
-                && (beanArchiveLocation.contains(WEB_INF_CLASSES) || beanArchiveLocation.contains(WEB_INF_CLASSES_MAVEN)))
+        if (bdaInfo == null && isWebClasses(beanArchiveLocation))
         {
             // this is a very special case for beans.xml in a WAR file
             // in this case we need to merge the 2 BDAs from WEB-INF/classes/META-INF/beans.xml and WEB-INF/beans.xml
@@ -259,7 +286,7 @@ public class DefaultBeanArchiveService implements BeanArchiveService
         return urlPath;
     }
 
-    private String stripTrailingSlash(String urlPath)
+    private static String stripTrailingSlash(String urlPath)
     {
         while (urlPath.endsWith("/") || urlPath.endsWith("!") || urlPath.endsWith("\\"))
         {

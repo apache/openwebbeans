@@ -18,10 +18,12 @@
  */
 package org.apache.webbeans.portable.events;
 
-import static java.util.stream.Collectors.toSet;
-
 import java.io.File;
 import java.io.IOException;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.net.URL;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -29,7 +31,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -48,6 +49,7 @@ import org.apache.webbeans.exception.WebBeansException;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.util.ExceptionUtil;
 import org.apache.webbeans.util.WebBeansUtil;
+import org.apache.webbeans.xml.DefaultBeanArchiveService;
 import org.apache.xbean.finder.archive.FileArchive;
 
 /**
@@ -59,6 +61,14 @@ import org.apache.xbean.finder.archive.FileArchive;
  */
 public class ExtensionLoader
 {
+    /** A portable extension may load extensions registered under another service type. */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.TYPE)
+    public @interface AdditionalService
+    {
+        Class<?> value();
+    }
+
     /**Map of extensions*/
     private final  Map<Class<?>, Object> extensions = new ConcurrentHashMap<>();
     private final Set<Class<? extends Extension>> extensionClasses = new HashSet<>();
@@ -102,10 +112,22 @@ public class ExtensionLoader
 
         if (!webBeansContext.getOpenWebBeansConfiguration().getScanExtensionJars())
         {
-            extensionJars.addAll(extensionClasses.stream()
-                    .map(clazz -> toJar(classLoader, clazz))
-                    .filter(Objects::nonNull)
-                    .collect(toSet()));
+            for (Class<?> extension : extensionClasses)
+            {
+                URL jar = toJar(classLoader, extension);
+                if (jar != null)
+                {
+                    extensionJars.add(jar);
+                }
+
+                AdditionalService service = extension.getAnnotation(AdditionalService.class);
+                if (service != null)
+                {
+                    String resource = "META-INF/services/" + service.value().getName();
+                    Set<URL> archives = webBeansContext.getBeanArchiveService().getRegisteredBeanArchives();
+                    extensionJars.addAll(DefaultBeanArchiveService.implicitServiceArchives(classLoader, resource, archives));
+                }
+            }
         }
     }
 

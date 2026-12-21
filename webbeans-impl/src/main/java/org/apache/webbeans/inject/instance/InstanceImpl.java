@@ -114,14 +114,19 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     @Override
     public Handle<T> getHandle()
     {
-        return new HandleImpl<>(getBean());
+        return createHandle(getBean());
+    }
+
+    protected Handle<T> createHandle(Bean<?> bean)
+    {
+        return new HandleImpl<>(bean);
     }
 
     @Override
     public Iterable<? extends Handle<T>> handles()
     {
         return resolveBeans().stream()
-            .map(bean -> (Handle<T>)new HandleImpl(bean))
+            .map(this::createHandle)
             .collect(Collectors.toList());
     }
 
@@ -205,42 +210,34 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     @Override
     public Instance<T> select(final Annotation... qualifiers)
     {
-        if (strictValidation)
-        {
-            webBeansContext.getAnnotationManager().checkQualifierConditions(qualifiers);
-        }
-
-        final Annotation[] newQualifiersArray = qualifiers.length == 0?
-                qualifierAnnotations.toArray(new Annotation[0]) :
-                concatenateQualifiers(qualifiers);
-        return new InstanceImpl<>(
-            injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
-            webBeansContext, newQualifiersArray);
+        final Annotation[] effective = effectiveQualifiers(qualifiers);
+        return newSelection(injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, effective), effective);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     @Override
     public <U extends T> Instance<U> select(Class<U> subtype, Annotation... qualifiers)
+    {
+        final Type sub = subtype == null ? injectionClazz : subtype;
+        final Annotation[] effectiveQualifiers = effectiveQualifiers(qualifiers);
+        final InjectionPoint nextInjectionPoint = injectionPoint == null ? null
+            : new InstanceInjectionPoint(injectionPoint, effectiveQualifiers, instanceTypeOverrideForSelectClass(injectionPoint, sub));
+        return newSelection(sub, nextInjectionPoint, effectiveQualifiers);
+    }
+
+    protected Annotation[] effectiveQualifiers(Annotation[] qualifiers)
     {
         if (strictValidation)
         {
             webBeansContext.getAnnotationManager().checkQualifierConditions(qualifiers);
         }
-
-        Type sub = subtype;
-        if(sub == null)
-        {
-            sub = injectionClazz;
-        }
-
-        final Annotation[] effectiveQualifiers = qualifiers != null && qualifiers.length > 0
+        return qualifiers != null && qualifiers.length > 0
             ? concatenateQualifiers(qualifiers)
             : qualifierAnnotations.toArray(new Annotation[0]);
-        final InjectionPoint nextInjectionPoint = injectionPoint == null ? null
-            : new InstanceInjectionPoint(injectionPoint, effectiveQualifiers, instanceTypeOverrideForSelectClass(injectionPoint, sub));
-        return new InstanceImpl<>(sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
+    }
+
+    protected <U extends T> Instance<U> newSelection(Type type, InjectionPoint point, Annotation[] qualifiers)
+    {
+        return new InstanceImpl<>(type, point, webBeansContext, qualifiers);
     }
 
     /**
@@ -347,7 +344,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     }
 
     @SuppressWarnings("unchecked")
-    private T create(Bean<?> bean)
+    protected T create(Bean<?> bean)
     {
         BeanManagerImpl beanManager = webBeansContext.getBeanManagerImpl();
         CreationalContextImpl<?> creationalContext = beanManager.createCreationalContext(bean);

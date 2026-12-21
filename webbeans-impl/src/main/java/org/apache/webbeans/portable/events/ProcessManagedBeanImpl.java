@@ -65,7 +65,6 @@ public class ProcessManagedBeanImpl<X> extends ProcessBeanImpl<X> implements Pro
         {
             throw new DeploymentException("Cannot create invoker for bean: " + getBean());
         }
-        InvokerBuilderImpl.validateCreateInvoker(getBean(), annotatedBeanClass, method);
         return new InvokerBuilderImpl<>((AbstractOwbBean<?>) getBean(), annotatedBeanClass, method);
     }
 }
