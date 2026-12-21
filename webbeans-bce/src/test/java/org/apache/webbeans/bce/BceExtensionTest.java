@@ -23,27 +23,62 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.StreamHandler;
 
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
 
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.config.WebBeansContext;
+import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 
 public class BceExtensionTest
 {
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
+
+    @Test
+    public void logsErrorsBeforeDeploymentValidation()
+    {
+        Logger logger = WebBeansLoggerFacade.getLogger(BceExtension.class);
+        List<LogRecord> records = new ArrayList<>();
+        StreamHandler handler = new StreamHandler()
+        {
+            @Override
+            public void publish(LogRecord record)
+            {
+                records.add(record);
+            }
+        };
+        logger.addHandler(handler);
+        try
+        {
+            Exception failure = new IllegalStateException("Cannot configure extension");
+            new ExtensionMessages().error(failure);
+            assertEquals(1, records.size());
+            assertEquals(Level.SEVERE, records.get(0).getLevel());
+            assertSame(failure, records.get(0).getThrown());
+        }
+        finally
+        {
+            logger.removeHandler(handler);
+        }
+    }
 
     @Test
     public void extensionArchiveRoots() throws Exception

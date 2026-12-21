@@ -20,6 +20,7 @@ package org.apache.webbeans.bce;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.inject.build.compatible.spi.BeanInfo;
@@ -46,6 +47,8 @@ final class ExtensionMessages implements Messages
     public void error(Exception exception)
     {
         problems.add(exception);
+        // Deployment can abort before AfterDeploymentValidation.
+        LOGGER.log(Level.SEVERE, exception.getMessage(), exception);
     }
 
     @Override
