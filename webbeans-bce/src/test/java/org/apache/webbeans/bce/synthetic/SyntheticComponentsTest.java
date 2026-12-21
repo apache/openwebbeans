@@ -18,12 +18,16 @@
  */
 package org.apache.webbeans.bce.synthetic;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputFilter;
+import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
-import java.io.OutputStream;
 import java.io.Serializable;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.context.control.ActivateRequestContext;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
@@ -43,6 +47,7 @@ import jakarta.enterprise.inject.build.compatible.spi.SyntheticComponents;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticObserver;
 import jakarta.enterprise.inject.build.compatible.spi.Types;
 import jakarta.enterprise.inject.build.compatible.spi.Validation;
+import jakarta.enterprise.inject.literal.NamedLiteral;
 import jakarta.enterprise.inject.se.SeContainer;
 import jakarta.enterprise.inject.se.SeContainerInitializer;
 import jakarta.enterprise.inject.spi.DeploymentException;
@@ -54,6 +59,7 @@ import jakarta.inject.Singleton;
 
 import org.apache.webbeans.bce.LanguageModelTest;
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
+import org.apache.webbeans.context.SessionContext;
 import org.apache.xbean.finder.filter.Filter;
 import org.junit.Test;
 
@@ -111,6 +117,49 @@ public class SyntheticComponentsTest
     }
 
     @Test
+    public void disposesPassivatedLookupAndDependents() throws Exception
+    {
+        try (SeContainer container = startWithoutExtensionScanning())
+        {
+            var manager = container.getBeanManager();
+            var bean = manager.resolve(manager.getBeans(SessionProduct.class, NamedLiteral.of("session")));
+            SessionContext session = new SessionContext();
+            session.setActive(true);
+            session.get(bean, manager.createCreationalContext(null));
+            SessionContext restored = (SessionContext) deserialize(serialize(session));
+            restored.setActive(true);
+            SessionProduct product = (SessionProduct) restored.get(bean);
+            assertEquals(0, product.disposals);
+            restored.destroy();
+            assertEquals(1, product.disposals);
+            assertEquals(1, product.first.closes);
+            assertEquals(1, product.second.closes);
+            assertEquals(1, product.disposerConnection.closes);
+        }
+    }
+
+    private static byte[] serialize(Object value) throws Exception
+    {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes))
+        {
+            out.writeObject(value);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static Object deserialize(byte[] bytes) throws Exception
+    {
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes)))
+        {
+            // The lookup owns the dependents. It must not passivate the Instance selection tree.
+            in.setObjectInputFilter(info -> info.serialClass() != null && Instance.class.isAssignableFrom(info.serialClass())
+                    ? ObjectInputFilter.Status.REJECTED : ObjectInputFilter.Status.UNDECIDED);
+            return in.readObject();
+        }
+    }
+
+    @Test
     public void creatorOwnsSelectionsAndHandles()
     {
         try (SeContainer container = startWithoutExtensionScanning())
@@ -140,7 +189,7 @@ public class SyntheticComponentsTest
     }
 
     @Test
-    public void extensionArchiveAndDependentLookups() throws Exception
+    public void extensionArchiveAndDependentLookups()
     {
         Shared shared;
         try (SeContainer container = startWithoutExtensionScanning())
@@ -151,13 +200,6 @@ public class SyntheticComponentsTest
             assertEquals(1, container.getBeanManager().getBeans(new TypeLiteral<Source<String>>() { }.getType()).size());
             assertTrue(container.getBeanManager().getBeans(new TypeLiteral<Source<Integer>>() { }.getType()).isEmpty());
             Instance<Object> lookup = container.getBeanManager().createInstance();
-            try (Lookup owner = new Lookup();
-                 ObjectOutputStream stream = new ObjectOutputStream(OutputStream.nullOutputStream()))
-            {
-                Instance<Object> creator = owner.open(container.getBeanManager().createCreationalContext(null), false);
-                creator.select(Connection.class).get();
-                stream.writeObject(owner);
-            }
             Product product = lookup.select(Product.class).get();
             assertFalse(product.resource.destroyed);
             shared = product.resource.shared;
@@ -182,9 +224,9 @@ public class SyntheticComponentsTest
             assertTrue(holder.product.disposerResource.destroyed);
             assertNull(lookup.select(Empty.class).get());
             assertTrue(shared.unused.destroyed);
-            assertFalse(shared.connection.closed);
+            assertEquals(0, shared.connection.closes);
         }
-        assertTrue(shared.connection.closed);
+        assertEquals(1, shared.connection.closes);
     }
 
     @Dependent
@@ -222,12 +264,41 @@ public class SyntheticComponentsTest
     {
         private static final long serialVersionUID = 1L;
 
-        private boolean closed;
+        private int closes;
 
         @PreDestroy
         void close()
         {
-            closed = true;
+            closes++;
+        }
+    }
+
+    public static class SessionProduct implements Serializable
+    {
+        private Connection first;
+        private Connection second;
+        private Connection disposerConnection;
+        private int disposals;
+    }
+
+    public static class SessionCallbacks implements SyntheticBeanCreator<SessionProduct>, SyntheticBeanDisposer<SessionProduct>
+    {
+        @Override
+        public SessionProduct create(Instance<Object> lookup, Parameters params)
+        {
+            SessionProduct product = new SessionProduct();
+            product.first = lookup.select(Connection.class).get();
+            product.second = lookup.select(Connection.class).get();
+            return product;
+        }
+
+        @Override
+        public void dispose(SessionProduct product, Instance<Object> lookup, Parameters params)
+        {
+            assertEquals(0, product.first.closes);
+            assertEquals(0, product.second.closes);
+            product.disposals++;
+            product.disposerConnection = lookup.select(Connection.class).get();
         }
     }
 
@@ -317,6 +388,8 @@ public class SyntheticComponentsTest
         @Synthesis
         public void synthesize(SyntheticComponents components, Types types)
         {
+            components.addBean(SessionProduct.class).type(SessionProduct.class).qualifier(NamedLiteral.of("session"))
+                    .scope(SessionScoped.class).createWith(SessionCallbacks.class).disposeWith(SessionCallbacks.class);
             components.addBean(Shared.class).type(Shared.class).type(types.parameterized(Source.class, String.class))
                     .scope(Singleton.class).createWith(SharedCreator.class);
             components.addBean(Product.class).type(Product.class).createWith(Creator.class).disposeWith(Disposer.class);
