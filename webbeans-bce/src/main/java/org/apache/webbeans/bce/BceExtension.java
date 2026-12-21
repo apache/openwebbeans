@@ -153,7 +153,7 @@ public class BceExtension implements Extension
         contexts.forEach(context -> event.addContext(SyntheticComponentsImpl.instantiate(context)));
         for (ExtensionMethod method : methods(Synthesis.class))
         {
-            SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass());
+            SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass(), method.method());
             method.invoke(messages, components);
             components.complete();
         }

@@ -24,8 +24,10 @@ import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
+import java.util.List;
 
 import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.context.control.ActivateRequestContext;
@@ -55,10 +57,12 @@ import jakarta.enterprise.inject.spi.EventContext;
 import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.enterprise.util.TypeLiteral;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 import org.apache.webbeans.bce.LanguageModelTest;
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
+import org.apache.webbeans.config.WebBeansFinder;
 import org.apache.webbeans.context.SessionContext;
 import org.apache.xbean.finder.filter.Filter;
 import org.junit.Test;
@@ -75,7 +79,7 @@ public class SyntheticComponentsTest
     @Test
     public void rejectsInvalidCallbacksBeforeFirstUse()
     {
-        SyntheticComponents components = new SyntheticComponentsImpl(null, null, Extension.class);
+        SyntheticComponents components = new SyntheticComponentsImpl(null, null, Extension.class, null);
         assertThrows(DeploymentException.class, () -> components.addBean(Product.class).createWith(Hidden.class));
         assertThrows(DeploymentException.class, () -> components.addBean(Product.class).disposeWith(AbstractDisposer.class));
         assertThrows(DeploymentException.class, () -> components.addObserver(Product.class).observeWith(NoDefaultConstructor.class));
@@ -114,6 +118,55 @@ public class SyntheticComponentsTest
     {
         return SeContainerInitializer.newInstance()
                 .addProperty(OpenWebBeansConfiguration.SCAN_EXTENSION_JARS, "false").initialize();
+    }
+
+    @Test
+    public void restoresDistinctSyntheticProxies() throws Exception
+    {
+        byte[] bytes;
+        try (SeContainer container = startWithoutExtensionScanning())
+        {
+            bytes = serialize(new Service[]{
+                    container.select(Service.class, NamedLiteral.of("first")).get(),
+                    container.select(Service.class, NamedLiteral.of("second")).get()});
+        }
+        // An extension may encounter the same beans in a different order on another node.
+        Extension.services = List.of("second", "first");
+        try (SeContainer container = startWithoutExtensionScanning())
+        {
+            Service[] services = (Service[]) deserialize(bytes);
+            assertEquals("first", services[0].name());
+            assertEquals("second", services[1].name());
+        }
+        finally
+        {
+            Extension.services = List.of("first", "second");
+        }
+    }
+
+    @Test
+    public void acceptsSerializableDependent()
+    {
+        try (SeContainer container = SeContainerInitializer.newInstance().disableDiscovery().addBeanClasses(ValidSession.class).initialize())
+        {
+            assertTrue(container.select(ValidSession.class).isResolvable());
+        }
+    }
+
+    @Test
+    public void rejectsNonSerializableDependent()
+    {
+        try
+        {
+            DeploymentException failure = assertThrows(DeploymentException.class, () ->
+                    SeContainerInitializer.newInstance().disableDiscovery().addBeanClasses(InvalidSession.class).initialize().close());
+            assertTrue(failure.getMessage(), failure.getMessage().contains("passivation capable dependencies"));
+        }
+        finally
+        {
+            // Failed startup leaves no container to close.
+            WebBeansFinder.clearInstances(WebBeansFinder.getCurrentKey());
+        }
     }
 
     @Test
@@ -273,6 +326,42 @@ public class SyntheticComponentsTest
         }
     }
 
+    @SessionScoped
+    public static class InvalidSession implements Serializable
+    {
+        @Inject
+        Product product;
+    }
+
+    @SessionScoped
+    public static class ValidSession implements Serializable
+    {
+        @Inject
+        @Named("dependent")
+        SessionProduct product;
+    }
+
+    public static class Service
+    {
+        private String name;
+
+        public String name()
+        {
+            return name;
+        }
+    }
+
+    public static class ServiceCreator implements SyntheticBeanCreator<Service>
+    {
+        @Override
+        public Service create(Instance<Object> lookup, Parameters params)
+        {
+            Service service = new Service();
+            service.name = params.get("name", String.class);
+            return service;
+        }
+    }
+
     public static class SessionProduct implements Serializable
     {
         private Connection first;
@@ -373,6 +462,7 @@ public class SyntheticComponentsTest
     @SkipIfPortableExtensionPresent(LanguageModelTest.Portable.class)
     public static class Extension implements BuildCompatibleExtension
     {
+        private static List<String> services = List.of("first", "second");
         private boolean synthesized;
         private int registrations;
 
@@ -388,6 +478,13 @@ public class SyntheticComponentsTest
         @Synthesis
         public void synthesize(SyntheticComponents components, Types types)
         {
+            for (String name : services)
+            {
+                components.addBean(Service.class).type(Service.class).scope(ApplicationScoped.class)
+                        .qualifier(NamedLiteral.of(name)).withParam("name", name).createWith(ServiceCreator.class);
+            }
+            components.addBean(SessionProduct.class).type(SessionProduct.class).qualifier(NamedLiteral.of("dependent"))
+                    .createWith(SessionCallbacks.class);
             components.addBean(SessionProduct.class).type(SessionProduct.class).qualifier(NamedLiteral.of("session"))
                     .scope(SessionScoped.class).createWith(SessionCallbacks.class).disposeWith(SessionCallbacks.class);
             components.addBean(Shared.class).type(Shared.class).type(types.parameterized(Source.class, String.class))

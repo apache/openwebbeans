@@ -18,11 +18,15 @@
  */
 package org.apache.webbeans.bce.synthetic;
 
+import java.io.Serializable;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import jakarta.enterprise.context.Dependent;
@@ -46,6 +50,7 @@ import jakarta.enterprise.lang.model.declarations.ClassInfo;
 import jakarta.enterprise.lang.model.types.Type;
 
 import org.apache.webbeans.bce.model.ClassInfoImpl;
+import org.apache.webbeans.bce.model.ModelAnnotation;
 import org.apache.webbeans.bce.model.ModelTypes;
 import org.apache.webbeans.config.WebBeansContext;
 
@@ -54,13 +59,16 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
     private final AfterBeanDiscovery event;
     private final BeanManager manager;
     private final Class<?> extension;
+    private final String idPrefix;
+    private final Map<String, Integer> occurrences = new HashMap<>();
     private final List<Runnable> registrations = new ArrayList<>();
 
-    public SyntheticComponentsImpl(AfterBeanDiscovery event, BeanManager manager, Class<?> extension)
+    public SyntheticComponentsImpl(AfterBeanDiscovery event, BeanManager manager, Class<?> extension, Method synthesis)
     {
         this.event = event;
         this.manager = manager;
         this.extension = extension;
+        idPrefix = "BCE#" + extension.getName() + "#" + synthesis + "#";
     }
 
     @Override
@@ -130,7 +138,7 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
         }
     }
 
-    private static final class BeanBuilder<T> extends SyntheticBuilder<SyntheticBeanBuilder<T>> implements SyntheticBeanBuilder<T>
+    private final class BeanBuilder<T> extends SyntheticBuilder<SyntheticBeanBuilder<T>> implements SyntheticBeanBuilder<T>
     {
         private final Set<java.lang.reflect.Type> types = new HashSet<>();
         private final Set<Class<? extends Annotation>> stereotypes = new HashSet<>();
@@ -232,6 +240,16 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
             BeanConfigurator<T> bean = event.<T>addBean().beanClass(implementation).addType(Object.class)
                     .addTypes(types).qualifiers(qualifiers).scope(scope).stereotypes(stereotypes)
                     .alternative(Boolean.TRUE.equals(alternative)).name(name);
+            // Normal scopes serialize the proxy. For pseudo-scopes the instance itself must be serializable.
+            if (manager.isNormalScope(scope) || Serializable.class.isAssignableFrom(implementation))
+            {
+                // Match by bean metadata even when an extension registers its beans in a different order.
+                // Only otherwise identical registrations need a callback-local sequence number.
+                String key = implementation.getName() + "#" + creator.getName() + "#" + scope.getName() + "#" + name
+                        + "#" + types.stream().map(java.lang.reflect.Type::getTypeName).sorted().toList()
+                        + "#" + qualifiers.stream().map(ModelAnnotation::identifier).sorted().toList();
+                bean.id(idPrefix + key + "#" + occurrences.merge(key, 1, Integer::sum));
+            }
             if (priority != null)
             {
                 bean.priority(priority);
