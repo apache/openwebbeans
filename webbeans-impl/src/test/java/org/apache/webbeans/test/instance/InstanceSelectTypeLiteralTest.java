@@ -18,6 +18,7 @@
  */
 package org.apache.webbeans.test.instance;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
@@ -143,9 +144,9 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
         addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
         startContainer(MapProducer.class);
 
-        Type type = GenericsUtil.resolveType(new TypeLiteral<Map<String, List<? extends Number>>>()
+        Type type = GenericsUtil.toSerializableType(new TypeLiteral<Map<String, List<? extends Number>>>()
         {
-        }.getType(), null, Collections.emptyList());
+        }.getType());
         Type copy = (Type) Serializations.deserialize(Serializations.serialize(type));
         InjectionResolver resolver = getWebBeansContext().getBeanManagerImpl().getInjectionResolver();
 
@@ -155,9 +156,50 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void instanceWithTypeVariableIsSerializable() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(GenericBean.class);
+
+        Instance<GenericBean<Object>> instance = CDI.current().select(InstanceSelectTypeLiteralTest.<Object>genericBeanLiteral());
+        Assert.assertNotNull(instance.get());
+
+        Instance<GenericBean<Object>> copy = (Instance<GenericBean<Object>>) Serializations.deserialize(Serializations.serialize(instance));
+        Assert.assertNotNull(copy.get());
+    }
+
+    @Test
+    public void deserializedTypeVariableHitsResolverCache() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(GenericBean.class);
+
+        Type type = genericBeanLiteral().getType();
+        Type copy = (Type) Serializations.deserialize(Serializations.serialize(GenericsUtil.toSerializableType(type)));
+        InjectionResolver resolver = getWebBeansContext().getBeanManagerImpl().getInjectionResolver();
+
+        Set<Bean<?>> beans = resolver.implResolveByType(false, type);
+        Assert.assertEquals(1, beans.size());
+        Assert.assertSame(beans, resolver.implResolveByType(false, copy));
+    }
+
+    @Test
     public void instanceImplSerialVersionUid()
     {
         Assert.assertEquals(-8401944412490389024L, ObjectStreamClass.lookup(InstanceImpl.class).getSerialVersionUID());
+    }
+
+    private static <T> TypeLiteral<GenericBean<T>> genericBeanLiteral()
+    {
+        return new TypeLiteral<GenericBean<T>>()
+        {
+        };
+    }
+
+    @Dependent
+    public static class GenericBean<T>
+    {
     }
 
     public static class MapProducer

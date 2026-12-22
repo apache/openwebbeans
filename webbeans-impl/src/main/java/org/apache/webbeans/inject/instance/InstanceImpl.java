@@ -378,7 +378,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     private void writeObject(java.io.ObjectOutputStream op) throws IOException
     {
         ObjectOutputStream oos = new ObjectOutputStream(op);
-        oos.writeObject(GenericsUtil.resolveType(injectionClazz, null, Collections.emptyList()));
+        oos.writeObject(GenericsUtil.toSerializableType(injectionClazz));
         oos.writeObject(qualifierAnnotations);
         oos.writeObject(injectionPoint);
         
@@ -510,7 +510,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             ObjectOutputStream out = new ObjectOutputStream(op);
             out.writeObject(qualifiers);
             out.writeObject(delegate);
-            out.writeObject(typeOverride == null ? null : GenericsUtil.resolveType(typeOverride, null, Collections.emptyList()));
+            out.writeObject(GenericsUtil.toSerializableType(typeOverride));
         }
     }
 
