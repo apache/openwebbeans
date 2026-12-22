@@ -60,7 +60,6 @@ import org.apache.webbeans.portable.AbstractAnnotated;
 import org.apache.webbeans.util.AnnotationUtil;
 import org.apache.webbeans.util.Asserts;
 import org.apache.webbeans.util.ClassUtil;
-import org.apache.webbeans.util.WebBeansUtil;
 
 /**
  * Abstract implementation.
@@ -525,7 +524,7 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
     {
         if (alternative == null)
         {
-            alternative = WebBeansUtil.isAlternative(annotated, stereotypes);
+            alternative = webBeansContext.getWebBeansUtil().isDeclaredAlternative(annotated, stereotypes);
         }
     }
 
