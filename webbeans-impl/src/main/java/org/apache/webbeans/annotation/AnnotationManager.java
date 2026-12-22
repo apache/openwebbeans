@@ -162,9 +162,10 @@ public final class AnnotationManager
         Map<Class<? extends Annotation>, Annotation> annotationsFromSteretypes = new HashMap<>();
         for (Annotation stereoType : stereoTypes)
         {
-            if (hasInterceptorBindingMetaAnnotation(stereoType.annotationType().getDeclaredAnnotations()))
+            Annotation[] stereotypeAnnotations = getStereotypeAnnotations(stereoType.annotationType());
+            if (hasInterceptorBindingMetaAnnotation(stereotypeAnnotations))
             {
-                Annotation[] steroInterceptorBindings = getInterceptorBindingMetaAnnotations(stereoType.annotationType().getDeclaredAnnotations());
+                Annotation[] steroInterceptorBindings = getInterceptorBindingMetaAnnotations(stereotypeAnnotations);
 
                 for (Annotation ann : steroInterceptorBindings)
                 {
@@ -605,25 +606,45 @@ public final class AnnotationManager
      */
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
+        Set<Annotation> definition = new HashSet<>(Arrays.asList(getStereotypeAnnotations(stereotype)));
         Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
+        if (registered.stream().anyMatch(annotation -> beanManagerImpl.isScope(annotation.annotationType())))
+        {
+            definition.removeIf(annotation -> !registered.contains(annotation) && beanManagerImpl.isScope(annotation.annotationType()));
+        }
+        return definition;
+    }
+
+    /**
+     * Like {@link #getStereotypeDefinition(Class)}, but a registered scope does not remove a declared scope of another
+     * type. Use this if scopes are not relevant.
+     *
+     * @param stereotype type of the stereotype
+     * @return the declared annotations merged with the registered ones, which replace declared ones of the same type
+     */
+    public Annotation[] getStereotypeAnnotations(Class<? extends Annotation> stereotype)
+    {
+        Annotation[] declared = stereotype.getDeclaredAnnotations();
+        Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
+        if (registered.isEmpty())
+        {
+            return declared;
+        }
+
         Set<Class<? extends Annotation>> registeredTypes = new HashSet<>();
-        boolean scopeRegistered = false;
         for (Annotation annotation : registered)
         {
             registeredTypes.add(annotation.annotationType());
-            scopeRegistered |= beanManagerImpl.isScope(annotation.annotationType());
         }
-
-        Set<Annotation> definition = new HashSet<>(registered);
-        for (Annotation annotation : stereotype.getDeclaredAnnotations())
+        List<Annotation> annotations = new ArrayList<>(registered);
+        for (Annotation annotation : declared)
         {
-            Class<? extends Annotation> type = annotation.annotationType();
-            if (!registeredTypes.contains(type) && !(scopeRegistered && beanManagerImpl.isScope(type)))
+            if (!registeredTypes.contains(annotation.annotationType()))
             {
-                definition.add(annotation);
+                annotations.add(annotation);
             }
         }
-        return definition;
+        return annotations.toArray(new Annotation[0]);
     }
 
     /**
@@ -689,18 +710,27 @@ public final class AnnotationManager
 
     public Annotation[] getStereotypeMetaAnnotations(Annotation[] anns)
     {
+        return getStereotypeMetaAnnotations(anns, new HashSet<>());
+    }
+
+    /**
+     * @param path the stereotypes currently being resolved, as registered definitions can refer to each other
+     */
+    private Annotation[] getStereotypeMetaAnnotations(Annotation[] anns, Set<Class<? extends Annotation>> path)
+    {
         Asserts.assertNotNull(anns, Asserts.PARAM_NAME_ANNOTATION);
         List<Annotation> interAnns = new ArrayList<>();
 
         for (Annotation ann : anns)
         {
-            if (isStereoTypeAnnotation(ann.annotationType()))
+            if (isStereoTypeAnnotation(ann.annotationType()) && path.add(ann.annotationType()))
             {
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getTransitiveStereoTypes(ann.annotationType().getDeclaredAnnotations());
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeAnnotations(ann.annotationType()), path);
                 Collections.addAll(interAnns, transitives);
+                path.remove(ann.annotationType());
             }
         }
 
@@ -725,7 +755,7 @@ public final class AnnotationManager
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getTransitiveStereoTypes(ann.getDeclaredAnnotations());
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeAnnotations(ann));
 
                 for(Annotation transitive : transitives)
                 {
@@ -734,11 +764,6 @@ public final class AnnotationManager
             }
         }
         return interAnns;
-    }
-
-    private Annotation[] getTransitiveStereoTypes(Annotation[] anns)
-    {
-        return getStereotypeMetaAnnotations(anns);
     }
 
     /**

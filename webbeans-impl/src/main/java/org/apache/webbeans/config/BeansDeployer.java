@@ -732,14 +732,15 @@ public class BeansDeployer
         {
             if (webBeansContext.getAnnotationManager().isStereoTypeAnnotation(annotation.annotationType()))
             {
-                final Priority stereoPriority = annotation.annotationType().getAnnotation(Priority.class);
+                final Priority stereoPriority = webBeansContext.getAnnotationManager()
+                        .getStereotypeAnnotation(annotation.annotationType(), Priority.class);
                 if (stereoPriority != null)
                 {
                     if (priority == null)
                     {
                         priority = stereoPriority;
                     }
-                    else
+                    else if (priority.value() != stereoPriority.value())
                     {
                         throw new WebBeansConfigurationException("Multiple Stereotypes with @Priority found on class " + annotatedType);
                     }

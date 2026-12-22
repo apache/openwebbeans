@@ -100,7 +100,7 @@ public final class InterceptorUtil
             Annotation[] stereoTypes = annotationManager.getStereotypeMetaAnnotations(clazz.getDeclaredAnnotations());
             for (Annotation stero : stereoTypes)
             {
-                if (annotationManager.hasInterceptorBindingMetaAnnotation(stero.annotationType().getDeclaredAnnotations()))
+                if (annotationManager.hasInterceptorBindingMetaAnnotation(annotationManager.getStereotypeAnnotations(stero.annotationType())))
                 {
                     hasClassInterceptors = true;
                     break;

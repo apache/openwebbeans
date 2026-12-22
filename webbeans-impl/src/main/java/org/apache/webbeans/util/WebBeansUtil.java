@@ -1374,7 +1374,7 @@ public final class WebBeansUtil
             Annotation[] stereoTypes = annotationManager.getStereotypeMetaAnnotations(anns);
             for (Annotation stero : stereoTypes)
             {
-                if (annotationManager.hasInterceptorBindingMetaAnnotation(stero.annotationType().getDeclaredAnnotations()))
+                if (annotationManager.hasInterceptorBindingMetaAnnotation(annotationManager.getStereotypeAnnotations(stero.annotationType())))
                 {
                     hasClassInterceptors = true;
                     break;
