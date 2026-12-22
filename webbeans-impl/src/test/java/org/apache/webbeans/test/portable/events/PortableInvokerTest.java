@@ -24,6 +24,7 @@ import java.util.List;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Typed;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.Extension;
@@ -104,6 +105,59 @@ public class PortableInvokerTest extends AbstractUnitTest
         addExtension(extension);
         startContainer(MyOtherPackageSubClass.class);
         assertTrue(extension.checked);
+    }
+
+    @Test
+    public void instanceLookupForMethodOfGenericAncestor() throws Exception
+    {
+        PingInvoker extension = new PingInvoker();
+        addExtension(extension);
+        startContainer(PingService.class);
+        assertEquals("pong", extension.invoker.invoke(null, null));
+    }
+
+    @Test
+    public void instanceLookupForMethodOfAncestorExcludedFromBeanTypes() throws Exception
+    {
+        PingInvoker extension = new PingInvoker();
+        addExtension(extension);
+        startContainer(TypedPingService.class);
+        assertEquals("pong", extension.invoker.invoke(null, null));
+    }
+
+    public static class PingInvoker implements Extension
+    {
+        private Invoker<? extends Middle, ?> invoker;
+
+        <T extends Middle> void register(@Observes ProcessManagedBean<T> event)
+        {
+            var ping = event.getAnnotatedBeanClass().getMethods().stream()
+                    .filter(m -> m.getJavaMember().getName().equals("ping")).findFirst().orElseThrow();
+            invoker = event.createInvoker(ping).withInstanceLookup().build();
+        }
+    }
+
+    public static class Base<T>
+    {
+        public String ping()
+        {
+            return "pong";
+        }
+    }
+
+    public static class Middle extends Base<String>
+    {
+    }
+
+    @Dependent
+    public static class PingService extends Middle
+    {
+    }
+
+    @Dependent
+    @Typed(TypedPingService.class)
+    public static class TypedPingService extends Middle
+    {
     }
 
     public static class Invokers implements Extension

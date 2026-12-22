@@ -21,6 +21,7 @@ package org.apache.webbeans.invoke;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Type;
 
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.spi.AnnotatedMethod;
@@ -30,6 +31,7 @@ import jakarta.enterprise.invoke.Invoker;
 import org.apache.webbeans.component.AbstractOwbBean;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
+import org.apache.webbeans.util.ClassUtil;
 import org.apache.webbeans.util.ExceptionUtil;
 
 /**
@@ -40,6 +42,7 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
     private final AbstractOwbBean<?> bean;
     private final Method javaMethod;
     private final boolean instanceLookup;
+    private final Type instanceLookupType;
     private final InjectionPoint[] argumentLookups;
 
     InvokerImpl(AbstractOwbBean<?> bean, AnnotatedMethod<? super X> method, boolean instanceLookup, boolean[] argumentLookup)
@@ -48,6 +51,7 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
         javaMethod = method.getJavaMember();
         javaMethod.setAccessible(true);
         this.instanceLookup = instanceLookup && !Modifier.isStatic(javaMethod.getModifiers());
+        instanceLookupType = this.instanceLookup ? resolveInstanceLookupType() : null;
         argumentLookups = new InjectionPoint[argumentLookup.length];
         WebBeansContext context = bean.getWebBeansContext();
         for (int i = 0; i < argumentLookup.length; i++)
@@ -73,7 +77,7 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
         CreationalContext<?> context = manager.createCreationalContext(bean);
         try
         {
-            Object receiver = instanceLookup ? manager.getReference(bean, javaMethod.getDeclaringClass(), context) : instance;
+            Object receiver = instanceLookup ? manager.getReference(bean, instanceLookupType, context) : instance;
             // CDI 4.1 section 10.2.1 requires ignoring excess arguments, including for no-arg methods.
             Object[] args = new Object[count];
             for (int i = 0; i < count; i++)
@@ -90,5 +94,21 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
         {
             context.release();
         }
+    }
+
+    /**
+     * @return the bean type declaring the method, including its type arguments. Falls back to the bean class
+     *         if the declaring class is not a bean type, e.g. because of {@link jakarta.enterprise.inject.Typed}.
+     */
+    private Type resolveInstanceLookupType()
+    {
+        for (Type type : bean.getTypes())
+        {
+            if (ClassUtil.isRawClassEquals(type, javaMethod.getDeclaringClass()))
+            {
+                return type;
+            }
+        }
+        return bean.getBeanClass();
     }
 }
