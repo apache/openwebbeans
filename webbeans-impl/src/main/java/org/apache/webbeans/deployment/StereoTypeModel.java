@@ -159,6 +159,12 @@ public class StereoTypeModel implements IStereoTypeModel
             for (Annotation is : isy)
             {
                 Target innerStereo = is.annotationType().getAnnotation(Target.class);
+                if (innerStereo == null || outerStereo == null)
+                {
+                    // applicable everywhere
+                    inherits.add(is);
+                    continue;
+                }
 
                 ElementType[] innerValues = innerStereo.value();
                 ElementType[] outerValues = outerStereo.value();
