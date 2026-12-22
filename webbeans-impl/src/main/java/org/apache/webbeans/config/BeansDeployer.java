@@ -976,13 +976,25 @@ public class BeansDeployer
         for (Method method : nonPrivateMethods)
         {
             if ((method.getAnnotation(Alternative.class) != null ||
-                AnnotationUtil.hasMetaAnnotation(method.getAnnotations(), Alternative.class))
+                hasAlternativeStereotype(method))
                     && method.getAnnotation(Produces.class) != null )
             {
                 return true;
             }
         }
 
+        return false;
+    }
+
+    private boolean hasAlternativeStereotype(Method method)
+    {
+        for (Annotation annotation : method.getAnnotations())
+        {
+            if (webBeansContext.getAnnotationManager().getStereotypeAnnotation(annotation.annotationType(), Alternative.class) != null)
+            {
+                return true;
+            }
+        }
         return false;
     }
 

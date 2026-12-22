@@ -626,6 +626,23 @@ public final class AnnotationManager
         return definition;
     }
 
+    /**
+     * @param stereotype type of the stereotype
+     * @param annotationType type of the annotation to look up
+     * @return the annotation from the registered definition, else the one on the stereotype class, else null
+     */
+    public <A extends Annotation> A getStereotypeAnnotation(Class<? extends Annotation> stereotype, Class<A> annotationType)
+    {
+        for (Annotation annotation : getRegisteredStereotypeDefinition(stereotype))
+        {
+            if (annotation.annotationType() == annotationType)
+            {
+                return annotationType.cast(annotation);
+            }
+        }
+        return stereotype.getAnnotation(annotationType);
+    }
+
     private Set<Annotation> getRegisteredStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
         return webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName()) instanceof StereoTypeModel model
