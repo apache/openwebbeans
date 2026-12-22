@@ -23,6 +23,8 @@ import static org.apache.webbeans.util.InjectionExceptionUtil.createUnproxyableR
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import jakarta.enterprise.inject.Disposes;
@@ -47,6 +49,7 @@ import org.apache.webbeans.portable.InjectionTargetImpl;
 public class DeploymentValidationService
 {
     private WebBeansContext webBeansContext;
+    private volatile List<InjectionPoint> invokerLookups = new ArrayList<>();
 
     /**
      * Classes which are allowed to be proxies despite having a non-private, non-static final method
@@ -57,6 +60,27 @@ public class DeploymentValidationService
     public DeploymentValidationService(WebBeansContext webBeansContext)
     {
         this.webBeansContext = webBeansContext;
+    }
+
+    // Lookups must be resolved only after all beans, including synthetic beans, have been registered.
+    public void addInvokerLookup(InjectionPoint lookup)
+    {
+        // A retained builder can still create invokers after deployment.
+        List<InjectionPoint> pending = invokerLookups;
+        if (pending != null)
+        {
+            pending.add(lookup);
+        }
+    }
+
+    void validateInvokerLookups()
+    {
+        invokerLookups.forEach(webBeansContext.getBeanManagerImpl()::validate);
+    }
+
+    void clearInvokerLookups()
+    {
+        invokerLookups = null;
     }
 
     /**
