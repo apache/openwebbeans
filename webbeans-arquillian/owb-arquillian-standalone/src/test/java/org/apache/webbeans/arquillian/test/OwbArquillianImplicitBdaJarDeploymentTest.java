@@ -18,6 +18,10 @@
  */
 package org.apache.webbeans.arquillian.test;
 
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.inject.Inject;
 
@@ -65,5 +69,31 @@ public class OwbArquillianImplicitBdaJarDeploymentTest
 
         // but the NonCdiBean should not be picked up in an implicit BDA
         Assert.assertEquals(0, bm.getBeans(NonCdiBean.class).size());
+
+        // a stereotype without a direct @Stereotype marker is not a bean defining annotation
+        Assert.assertEquals(1, bm.getBeans(MarkedBean.class).size());
+        Assert.assertEquals(0, bm.getBeans(ComposedBean.class).size());
+    }
+
+    @Stereotype
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Marked
+    {
+    }
+
+    @Marked
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface Composed
+    {
+    }
+
+    @Marked
+    public static class MarkedBean
+    {
+    }
+
+    @Composed
+    public static class ComposedBean
+    {
     }
 }

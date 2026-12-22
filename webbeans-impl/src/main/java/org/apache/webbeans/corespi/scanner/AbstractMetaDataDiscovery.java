@@ -27,14 +27,12 @@ import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.corespi.scanner.xbean.CdiArchive;
 import org.apache.webbeans.corespi.scanner.xbean.OwbAnnotationFinder;
-import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.exception.WebBeansDeploymentException;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.spi.BDABeansXmlScanner;
 import org.apache.webbeans.spi.BdaScannerService;
 import org.apache.webbeans.spi.BeanArchiveService;
 import org.apache.webbeans.spi.BeanArchiveService.BeanDiscoveryMode;
-import org.apache.webbeans.util.AnnotationUtil;
 import org.apache.webbeans.util.ClassUtil;
 import org.apache.webbeans.util.UrlSet;
 import org.apache.webbeans.util.WebBeansUtil;
@@ -46,7 +44,6 @@ import org.apache.xbean.finder.util.Files;
 
 import jakarta.decorator.Decorator;
 import jakarta.enterprise.context.Dependent;
-import jakarta.enterprise.inject.Stereotype;
 import jakarta.interceptor.Interceptor;
 
 import java.io.File;
@@ -597,11 +594,7 @@ public abstract class AbstractMetaDataDiscovery implements BdaScannerService
             isBeanAnnotation = DEPENDENT_CLASS.equals(annotationName) || webBeansContext().getBeanManagerImpl().isNormalScope(annotationType);
             if (!isBeanAnnotation)
             {
-                // Annotated discovery requires the @Stereotype marker, including one added during BCE discovery.
-                isBeanAnnotation = annotationType.isAnnotationPresent(Stereotype.class)
-                        || webBeansContext().getStereoTypeManager().getStereoTypeModel(annotationName) instanceof StereoTypeModel
-                        && AnnotationUtil.hasAnnotation(((StereoTypeModel) webBeansContext().getStereoTypeManager()
-                                .getStereoTypeModel(annotationName)).getDefinition(), Stereotype.class);
+                isBeanAnnotation = webBeansContext().getAnnotationManager().isBeanDefiningStereotype(annotationType);
             }
             annotationCache.put(annotationName, isBeanAnnotation);
 
