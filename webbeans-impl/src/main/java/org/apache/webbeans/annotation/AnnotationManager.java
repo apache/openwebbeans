@@ -20,6 +20,7 @@ package org.apache.webbeans.annotation;
 
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
+import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.deployment.stereotype.IStereoTypeModel;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 
@@ -582,6 +583,63 @@ public final class AnnotationManager
         return result;
     }
 
+    /**
+     * Annotated discovery requires the {@link Stereotype} marker, either directly on the annotation or in its
+     * registered definition. This is intentionally stricter than {@link #isStereoTypeAnnotation(Class)}.
+     *
+     * @param clazz type of the annotation
+     * @return true if classes with the annotation are discovered in annotated bean archives
+     */
+    public boolean isBeanDefiningStereotype(Class<? extends Annotation> clazz)
+    {
+        return clazz.isAnnotationPresent(Stereotype.class)
+                || AnnotationUtil.hasAnnotation(getRegisteredStereotypeDefinition(clazz), Stereotype.class);
+    }
+
+    /**
+     * Returns the annotations declared on the stereotype merged with its registered definition.
+     * Registered annotations replace declared ones of the same type, a registered scope replaces the declared scope.
+     *
+     * @param stereotype type of the stereotype
+     * @return a new, mutable set
+     */
+    public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
+    {
+        Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
+        Set<Class<? extends Annotation>> registeredTypes = new HashSet<>();
+        boolean scopeRegistered = false;
+        for (Annotation annotation : registered)
+        {
+            registeredTypes.add(annotation.annotationType());
+            scopeRegistered |= beanManagerImpl.isScope(annotation.annotationType());
+        }
+
+        Set<Annotation> definition = new HashSet<>(registered);
+        for (Annotation annotation : stereotype.getDeclaredAnnotations())
+        {
+            Class<? extends Annotation> type = annotation.annotationType();
+            if (!registeredTypes.contains(type) && !(scopeRegistered && beanManagerImpl.isScope(type)))
+            {
+                definition.add(annotation);
+            }
+        }
+        return definition;
+    }
+
+    private Set<Annotation> getRegisteredStereotypeDefinition(Class<? extends Annotation> stereotype)
+    {
+        return webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName()) instanceof StereoTypeModel model
+                ? model.getDefinition() : Collections.emptySet();
+    }
+
+    /**
+     * Must be called after registering a stereotype, as annotations composed of it become stereotypes as well.
+     */
+    public void clearStereotypeCache()
+    {
+        checkedStereotypeAnnotations.clear();
+    }
+
     public boolean hasStereoTypeMetaAnnotation(Set<Class<? extends Annotation>> anns)
     {
         Asserts.assertNotNull(anns, Asserts.PARAM_NAME_ANNOTATION);
@@ -741,8 +799,6 @@ public final class AnnotationManager
                 }
             }
         }
-
-        checkedStereotypeAnnotations.remove(clazz);
     }
 
     public void checkInterceptorResolverParams(Annotation... interceptorBindings)
