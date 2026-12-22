@@ -33,13 +33,18 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.webbeans.config.OwbParametrizedTypeImpl;
 import org.apache.webbeans.util.GenericsUtil;
 import org.junit.Assert;
 import org.junit.Test;
+
+import jakarta.enterprise.util.TypeLiteral;
 
 public class GenericsUtilTest {
     @Test
@@ -81,6 +86,38 @@ public class GenericsUtilTest {
 
         Set<Type> typeClosure = GenericsUtil.getTypeClosure(JustAPlainClass.class);
         assertEquals(2, typeClosure.size());
+    }
+
+    @Test
+    public void resolvedEnumTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<Enum<TimeUnit>>()
+        {
+        }.getType());
+    }
+
+    @Test
+    public void resolvedOwnerTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<GenericOuter<String>.GenericInner<Integer>>()
+        {
+        }.getType());
+    }
+
+    @Test
+    public void resolvedGenericArrayTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<List<Integer>[]>()
+        {
+        }.getType());
+    }
+
+    private static void assertSerializable(Type type) throws Exception
+    {
+        Type resolved = GenericsUtil.resolveType(type, null, Collections.emptyList());
+
+        assertEquals(type, resolved);
+        assertEquals(type, Serializations.deserialize(Serializations.serialize(resolved)));
     }
 
     @Test
@@ -301,5 +338,12 @@ public class GenericsUtilTest {
     public static class Bar
     {
         GenericFoo<Long> foo;
+    }
+
+    public static class GenericOuter<T>
+    {
+        public class GenericInner<V>
+        {
+        }
     }
 }

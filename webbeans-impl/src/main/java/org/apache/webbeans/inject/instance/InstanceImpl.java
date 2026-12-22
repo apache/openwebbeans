@@ -57,6 +57,7 @@ import org.apache.webbeans.context.creational.CreationalContextImpl;
 import org.apache.webbeans.intercept.NormalScopedBeanInterceptorHandler;
 import org.apache.webbeans.proxy.OwbNormalScopeProxy;
 import org.apache.webbeans.util.ClassUtil;
+import org.apache.webbeans.util.GenericsUtil;
 import org.apache.webbeans.util.InjectionExceptionUtil;
 import org.apache.webbeans.util.OwbCustomObjectInputStream;
 import org.apache.webbeans.util.WebBeansUtil;
@@ -377,7 +378,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     private void writeObject(java.io.ObjectOutputStream op) throws IOException
     {
         ObjectOutputStream oos = new ObjectOutputStream(op);
-        oos.writeObject(injectionClazz);
+        oos.writeObject(GenericsUtil.resolveType(injectionClazz, null, Collections.emptyList()));
         oos.writeObject(qualifierAnnotations);
         oos.writeObject(injectionPoint);
         
@@ -509,7 +510,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             ObjectOutputStream out = new ObjectOutputStream(op);
             out.writeObject(qualifiers);
             out.writeObject(delegate);
-            out.writeObject(typeOverride);
+            out.writeObject(typeOverride == null ? null : GenericsUtil.resolveType(typeOverride, null, Collections.emptyList()));
         }
     }
 

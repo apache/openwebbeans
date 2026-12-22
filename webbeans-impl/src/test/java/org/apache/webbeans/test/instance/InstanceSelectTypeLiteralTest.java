@@ -18,22 +18,31 @@
  */
 package org.apache.webbeans.test.instance;
 
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
+import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.CDI;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.enterprise.util.TypeLiteral;
+import jakarta.inject.Inject;
 import jakarta.inject.Qualifier;
 
 import java.io.ObjectStreamClass;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
+import java.lang.reflect.Type;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
+import org.apache.webbeans.container.InjectionResolver;
 import org.apache.webbeans.inject.instance.InstanceImpl;
 import org.apache.webbeans.test.AbstractUnitTest;
+import org.apache.webbeans.test.util.Serializations;
+import org.apache.webbeans.util.GenericsUtil;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -81,6 +90,71 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    public void selectedInstanceIsSerializable() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(MapProducer.class);
+
+        Instance<Map<String, String>> headers = CDI.current().select(new TypeLiteral<Map<String, String>>()
+        {
+        }, new HeadersLiteral());
+        Instance<Map<String, String>> copy =
+            (Instance<Map<String, String>>) Serializations.deserialize(Serializations.serialize(headers));
+
+        Assert.assertEquals("bar", copy.get().get("foo"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void instanceSelectedFromInjectedInstanceIsSerializable() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(MapProducer.class, InstanceHolder.class);
+
+        Instance<Map<String, String>> headers = getInstance(InstanceHolder.class).instance.select(new TypeLiteral<Map<String, String>>()
+        {
+        }, new HeadersLiteral());
+        Instance<Map<String, String>> copy =
+            (Instance<Map<String, String>>) Serializations.deserialize(Serializations.serialize(headers));
+
+        Assert.assertEquals("bar", copy.get().get("foo"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void instanceWithNestedTypeParametersIsSerializable() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(MapProducer.class);
+
+        Instance<Map<String, List<? extends Number>>> numbers = CDI.current().select(new TypeLiteral<Map<String, List<? extends Number>>>()
+        {
+        }, new HeadersLiteral());
+        Instance<Map<String, List<? extends Number>>> copy =
+            (Instance<Map<String, List<? extends Number>>>) Serializations.deserialize(Serializations.serialize(numbers));
+
+        Assert.assertEquals(Collections.singletonList(1), copy.get().get("foo"));
+    }
+
+    @Test
+    public void deserializedWildcardTypeHitsResolverCache() throws Exception
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        startContainer(MapProducer.class);
+
+        Type type = GenericsUtil.resolveType(new TypeLiteral<Map<String, List<? extends Number>>>()
+        {
+        }.getType(), null, Collections.emptyList());
+        Type copy = (Type) Serializations.deserialize(Serializations.serialize(type));
+        InjectionResolver resolver = getWebBeansContext().getBeanManagerImpl().getInjectionResolver();
+
+        Set<Bean<?>> beans = resolver.implResolveByType(false, type, new HeadersLiteral());
+        Assert.assertEquals(1, beans.size());
+        Assert.assertSame(beans, resolver.implResolveByType(false, copy, new HeadersLiteral()));
+    }
+
+    @Test
     public void instanceImplSerialVersionUid()
     {
         Assert.assertEquals(-8401944412490389024L, ObjectStreamClass.lookup(InstanceImpl.class).getSerialVersionUID());
@@ -96,11 +170,29 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
         }
 
         @Produces
+        @Headers
+        public Map<String, List<Integer>> createNumbers()
+        {
+            return Collections.singletonMap("foo", Collections.singletonList(1));
+        }
+
+        @Produces
         @Attributes
         public Map<Object, Object> createAttributes()
         {
             return Collections.singletonMap("foo", "bar");
         }
+    }
+
+    public static class InstanceHolder
+    {
+        @Inject
+        @Any
+        private Instance<Object> instance;
+    }
+
+    public static class HeadersLiteral extends AnnotationLiteral<Headers> implements Headers
+    {
     }
 
     @Target(METHOD)

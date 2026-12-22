@@ -655,8 +655,10 @@ public final class GenericsUtil
         {
             ParameterizedType parameterizedType = (ParameterizedType)type;
 
+            // Problem: the generic types of the JDK are not Serializable, so an Instance that holds one cannot be serialized.
+            // Solution: if actualType is null, copy the type and its owner to OWB types, which are Serializable.
             Type[] resolvedTypeArguments;
-            if (Enum.class.equals(parameterizedType.getRawType()))
+            if (actualType != null && Enum.class.equals(parameterizedType.getRawType()))
             {
                 // Enums derive from themselves, which would create an infinite loop
                 // we directly escape the loop if we detect this.
@@ -668,7 +670,13 @@ public final class GenericsUtil
 
             }
 
-            return new OwbParametrizedTypeImpl(parameterizedType.getOwnerType(), parameterizedType.getRawType(), resolvedTypeArguments);
+            Type ownerType = parameterizedType.getOwnerType();
+            if (actualType == null && ownerType != null)
+            {
+                ownerType = resolveType(ownerType, null, seen);
+            }
+
+            return new OwbParametrizedTypeImpl(ownerType, parameterizedType.getRawType(), resolvedTypeArguments);
         }
         else if (type instanceof TypeVariable)
         {
