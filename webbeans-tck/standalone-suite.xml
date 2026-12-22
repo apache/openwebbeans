@@ -64,8 +64,6 @@
 
         <classes>
 
-            <!-- Tests broken in the CDI-4.0 TCK: -->
-
             <!--
                 Requires Build Compatible Extension (MetaAnnotations.addContext); OpenWebBeans does not implement BCE.
             -->
@@ -75,190 +73,66 @@
                 </methods>
             </class>
 
-            <!--
-                Test wrongly assumes a specific ordering although both interceptors have priority 2000 and thus
-                might get invoked in unspecified order.
-                The Interceptors Spec explicitly says:
-                "If more than one interceptor has the same priority, the relative order of those interceptors is undefined."
-            -->
-            <class name="org.jboss.cdi.tck.interceptors.tests.bindings.aroundConstruct.ConstructorInterceptionTest" >
-                <methods>
-                    <exclude name="testMultipleConstructorLevelBinding"/>
-                    <exclude name="testTypeLevelAndConstructorLevelBinding"/>
-                </methods>
-            </class>
-            <class name="org.jboss.cdi.tck.tests.interceptors.definition.InterceptorDefinitionTest" >
-                <methods>
-                    <exclude name="testResolveInterceptorsReturnsOrderedList"/>
-                </methods>
-            </class>
-            <class name="org.jboss.cdi.tck.interceptors.tests.bindings.overriding.InterceptorBindingOverridingTest" >
-                <methods>
-                    <exclude name="testInterceptorBindingOverriden"/>
-                </methods>
-            </class>
-            <class name="org.jboss.cdi.tck.interceptors.tests.contract.lifecycleCallback.bindings.LifecycleInterceptorDefinitionTest" >
-                <methods>
-                    <exclude name="testMultipleLifecycleInterceptors"/>
-                </methods>
-            </class>
-            
-            <!--
-                The spec says nowhere that they must be invoked in exactly that order.
-            -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.beanDiscovery.event.ordering.LifecycleEventOrderingTest" >
-                <methods>
-                    <exclude name=".*"/>
-                </methods>
-            </class>
-
-            <!--
-                Illegal code as they do call createInjectionTarget(null); and not on the real bean.
-            -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.alternative.metadata.interceptor.AlternativeMetadataInterceptorInjectionTargetTest" >
-                <methods>
-                    <exclude name=".*"/>
-                </methods>
-            </class>
-
-            <!--
-                Test wrongly assumes that Annotated must implement equals().
-            -->
-            <class name="org.jboss.cdi.tck.tests.full.context.passivating.dependency.builtin.BuiltinBeanPassivationDependencyTest" >
-                <methods>
-                    <exclude name="testInjectionPoint"/>
-                </methods>
-            </class>
-
-            <!--
-                Test assumes wrong Exception. An AssertERROR gets thrown, but they catch an Exception...
-            -->
-            <class name="org.jboss.cdi.tck.interceptors.tests.contract.aroundConstruct.bindings.AroundConstructTest" >
-                <methods>
-                    <exclude name="testExceptions"/>
-                </methods>
-            </class>
-
-
-
-            <!-- Tests broken in the CDI-2.0 TCK: -->
-
-            <!-- https://issues.jboss.org/projects/CDITCK/issues/CDITCK-576 -->
-<!--
-            <class name="org.jboss.cdi.tck.tests.context.passivating.dependency.builtin.BuiltinBeanPassivationDependencyTest">
-                <methods>
-                    <exclude name="testInjectionPoint"/>
-                </methods>
-            </class>
--->
-
-            <!-- https://issues.jboss.org/browse/CDITCK-577 -->
-            <class name="org.jboss.cdi.tck.tests.definition.bean.BeanDefinitionTest">
-                <methods>
-                    <exclude name="testRawBeanTypes"/>
-                </methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-432 -->
-            <class name="org.jboss.cdi.tck.tests.full.decorators.builtin.event.complex.ComplexEventDecoratorTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-578, https://issues.jboss.org/browse/CDITCK-579 -->
-            <class name="org.jboss.cdi.tck.tests.full.definition.bean.custom.CustomBeanImplementationTest">
-                <methods>
-                    <exclude name="testCustomBeanIsPassivationCapable"/>
-                    <exclude name="testCustomBeanIsPassivationCapableDependency"/>
-                    <exclude name="testInjectionPointGetMemberIsUsedToDetermineTheClassThatDeclaresAnInjectionPoint"/>
-                </methods>
-            </class>
-
-            <!-- this tests Weld specific internals -->
-            <class name="org.jboss.cdi.tck.tests.definition.bean.types.illegal.BeanTypesWithIllegalTypeTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-580 -->
-            <class name="org.jboss.cdi.tck.tests.full.inheritance.specialization.simple.SimpleBeanSpecializationTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDI-498 dots in EL names are not allowed by the EL spec. -->
-            <class name="org.jboss.cdi.tck.tests.full.lookup.el.ResolutionByNameTest">
-                <methods><exclude name="testBeanNameWithSeparatedListOfELIdentifiers"/></methods>
-            </class>
-
-            <!-- OWB provides a bit more for @New than CDI requires
-               https://issues.jboss.org/browse/CDITCK-581
-            -->
-            <class name="org.jboss.cdi.tck.tests.lookup.dynamic.DynamicLookupTest">
-                <methods>
-                    <exclude name="testNewBeanNotEnabledWithouInjectionPoint"/>
-                    <exclude name="testDuplicateBindingsThrowsException"/>
-                </methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-582 -->
-            <class name="org.jboss.cdi.tck.tests.full.deployment.discovery.BeanDiscoveryTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-586 -->
-            <class name="org.jboss.cdi.tck.tests.event.observer.async.basic.MixedObserversTest">
-                <methods><exclude name="testAsyncObserversCalledInDifferentThread"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-588 equals on AnnotatedType -->
-            <!-- https://issues.jboss.org/browse/CDITCK-589 because the ct predicate ends up randomly removing from the wrong ct -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.configurators.annotatedTypeConfigurator.AnnotatedTypeConfiguratorTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-573 should be solved with tck 2.0.1.Final -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.configurators.bean.BeanConfiguratorTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDITCK-591 -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.alternative.metadata.AlternativeMetadataTest">
-                <methods><exclude name=".*"/></methods>
-            </class>
-
-            <!-- https://issues.jboss.org/browse/CDI-581 , both tests...-->
+            <!-- https://github.com/jakartaee/cdi-tck/issues/440 -->
             <class name="org.jboss.cdi.tck.tests.full.extensions.lifecycle.processBeanAttributes.specialization.VetoTest">
                 <methods><exclude name=".*"/></methods>
             </class>
+
+            <!-- https://issues.redhat.com/browse/CDI-581 -->
             <class name="org.jboss.cdi.tck.tests.full.extensions.lifecycle.processBeanAttributes.specialization.SpecializationTest">
                 <methods><exclude name=".*"/></methods>
             </class>
 
-            <!-- CDITCK-466 -->
-            <class name="org.jboss.cdi.tck.tests.full.extensions.lifecycle.bbd.broken.passivatingScope.AddingPassivatingScopeTest">
+            <!-- https://issues.redhat.com/browse/CDITCK-580 -->
+            <!-- https://issues.redhat.com/browse/CDI-703 -->
+            <class name="org.jboss.cdi.tck.tests.full.inheritance.specialization.simple.SimpleBeanSpecializationTest">
                 <methods>
-                    <exclude name=".*"/>
+                    <exclude name="testIndirectSpecialization"/>
+                    <exclude name="testSpecializingBeanHasNameOfSpecializedBean"/>
+                    <exclude name="testSpecializingBeanHasQualifiersOfSpecializedAndSpecializingBean"/>
                 </methods>
             </class>
 
-            <!-- https://github.com/jakartaee/cdi-tck/issues/468 -->
-            <class name="org.jboss.cdi.tck.tests.interceptors.definition.inheritance.InterceptorBindingInheritanceTest">
-                <methods>
-                    <exclude name=".*"/>
-                </methods>
+            <!-- https://github.com/jakartaee/cdi/issues/823 -->
+            <class name="org.jboss.cdi.tck.tests.definition.bean.types.illegal.BeanTypesWithIllegalTypeTest">
+                <methods><exclude name=".*"/></methods>
             </class>
-            <!-- same as above #468. comparing a proxy with a contextual instance is a bad idea -->
-            <class name="org.jboss.cdi.tck.interceptors.tests.contract.invocationContext.InvocationContextTest">
+
+            <!-- https://issues.redhat.com/browse/CDITCK-579 -->
+            <!-- https://github.com/jakartaee/cdi-tck/issues/446 -->
+            <class name="org.jboss.cdi.tck.tests.full.definition.bean.custom.CustomBeanImplementationTest">
                 <methods>
-                    <exclude name="testGetTargetMethod"/>
+                    <exclude name="testInjectionPointGetMemberIsUsedToDetermineTheClassThatDeclaresAnInjectionPoint"/>
                 </methods>
             </class>
 
-            <!-- https://github.com/jakartaee/cdi-tck/issues/485 -->
-            <class name="org.jboss.cdi.tck.tests.definition.bean.types.ManagedBeanTypesTest">
-                <methods>
-                    <exclude name=".*"/>
-                </methods>
+            <!-- https://issues.redhat.com/browse/CDITCK-582 -->
+            <class name="org.jboss.cdi.tck.tests.full.deployment.discovery.BeanDiscoveryTest">
+                <methods><exclude name=".*"/></methods>
             </class>
 
+            <!-- https://issues.redhat.com/browse/CDITCK-591 -->
+            <class name="org.jboss.cdi.tck.tests.full.extensions.alternative.metadata.AlternativeMetadataTest">
+                <methods><exclude name=".*"/></methods>
+            </class>
+
+            <!-- https://lists.apache.org/thread/sjo86gyx0lp8y2zk8tqqdn4okp72z0ro -->
+            <class name="org.jboss.cdi.tck.tests.full.extensions.beanDiscovery.event.ordering.LifecycleEventOrderingTest">
+                <methods><exclude name=".*"/></methods>
+            </class>
+
+            <!-- No CDI or CDI TCK issue exists for the following exclusions -->
+            <class name="org.jboss.cdi.tck.tests.full.extensions.configurators.annotatedTypeConfigurator.AnnotatedTypeConfiguratorTest">
+                <methods>
+                    <exclude name="addMethodsOfAnnotationTypecConfigurator"/>
+                </methods>
+            </class>
+            <class name="org.jboss.cdi.tck.tests.full.extensions.configurators.bean.BeanConfiguratorTest">
+                <methods>
+                    <exclude name="testCreationalAndDisposalMethods"/>
+                    <exclude name="testDefaultScopeOfAddedBean"/>
+                </methods>
+            </class>
 
         </classes>
 
