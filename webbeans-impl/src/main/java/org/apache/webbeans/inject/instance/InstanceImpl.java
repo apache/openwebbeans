@@ -224,6 +224,11 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     @Override
     public <U extends T> Instance<U> select(Class<U> subtype, Annotation... qualifiers)
     {
+        return selectType(subtype, qualifiers);
+    }
+
+    private <U extends T> Instance<U> selectType(Type subtype, Annotation... qualifiers)
+    {
         if (strictValidation)
         {
             webBeansContext.getAnnotationManager().checkQualifierConditions(qualifiers);
@@ -270,7 +275,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     @Override
     public <U extends T> Instance<U> select(TypeLiteral<U> subtype, Annotation... qualifiers)
     {        
-        return select(subtype.getRawType(), qualifiers);
+        return selectType(subtype.getType(), qualifiers);
     }
 
     /**

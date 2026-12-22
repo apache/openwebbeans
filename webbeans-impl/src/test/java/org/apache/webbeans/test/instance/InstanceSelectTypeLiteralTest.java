@@ -41,7 +41,7 @@ import static java.lang.annotation.ElementType.METHOD;
 import static java.lang.annotation.RetentionPolicy.RUNTIME;
 
 /**
- * OWB-XXXX: {@link Instance#select(TypeLiteral, java.lang.annotation.Annotation...)} must keep the type parameters
+ * OWB-1480: {@link Instance#select(TypeLiteral, java.lang.annotation.Annotation...)} must keep the type parameters
  * of the {@link TypeLiteral} instead of resolving the raw type.
  *
  * @see <a href="https://jakarta.ee/specifications/cdi/4.1/jakarta-cdi-spec-4.1.html#annotationliteral_typeliteral">
