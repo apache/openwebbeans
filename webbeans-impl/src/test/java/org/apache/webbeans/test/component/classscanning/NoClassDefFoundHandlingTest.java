@@ -16,8 +16,9 @@
  */
 package org.apache.webbeans.test.component.classscanning;
 
-import java.io.File;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.logging.Logger;
 
 import org.apache.webbeans.test.AbstractUnitTest;
@@ -25,7 +26,6 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
 
 /**
  * Test scanning of a class which cannot
@@ -35,7 +35,7 @@ public class NoClassDefFoundHandlingTest extends AbstractUnitTest
     private static Logger logger = Logger.getLogger(NoClassDefFoundHandlingTest.class.getName());
 
     @Test
-    public void testNoClassDefFoundHandling()
+    public void testNoClassDefFoundHandling() throws Exception
     {
         deleteClassFile(this.getClass().getPackageName() + ".NcdfClassA");
         startContainer(NcdfClassB.class, AvailableBean.class);
@@ -44,14 +44,15 @@ public class NoClassDefFoundHandlingTest extends AbstractUnitTest
         assertNull(getBean(NcdfClassB.class));
     }
 
-    private void deleteClassFile(String className)
+    private void deleteClassFile(String className) throws Exception
     {
         String classResourceName = "/" + className.replace('.', '/') + ".class";
         final URL classRessource = this.getClass().getResource(classResourceName);
-        logger.info("Class do delete : " + className + " at location " + classRessource != null ? classRessource.getFile() : "null");
+        logger.info("Class do delete : " + className + " at location " + classRessource);
         if (classRessource != null)
         {
-            assertTrue("File " + classRessource.getFile() + "could not be deleted", new File(classRessource.getFile()).delete());
+            // go through the URI, URL#getFile() would keep e.g. spaces encoded as %20
+            Files.delete(Paths.get(classRessource.toURI()));
         }
         else
         {
