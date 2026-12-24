@@ -56,12 +56,18 @@ public class OwbApplicationFactory extends ApplicationFactory
     @Override
     public void setApplication(Application application)
     {
+        wrapped.setApplication(application);
+
         if(!webBeansContext.getBeanManagerImpl().isInUse())
         {
+            // getApplication() did not hand out an OwbApplication yet, so the given application cannot delegate to one
             wrappedApplication = new OwbApplication(application);
         }
-
-        wrapped.setApplication(application);
+        else
+        {
+            // must be returned as is by getApplication()
+            wrappedApplication = application;
+        }
     }
 
     /* (non-Javadoc)
