@@ -59,6 +59,20 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
     /** the Method[] for all protected methods. We need to invoke them via reflection. */
     public static final String FIELD_PROTECTED_METHODS = "owbProtectedMethods";
 
+    private static final Method OBJECT_TO_STRING;
+
+    static
+    {
+        try
+        {
+            OBJECT_TO_STRING = Object.class.getMethod("toString");
+        }
+        catch (NoSuchMethodException e)
+        {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /**
      * Caches the proxy classes for each bean.
      * We need this to prevent filling up the ClassLoaders by
@@ -377,64 +391,76 @@ public class NormalScopeProxyFactory extends AbstractProxyFactory
                                                  Class<?> classToProxy, Method[] noninterceptedMethods)
             throws ProxyGenerationException
     {
-
-        for (Method delegatedMethod : noninterceptedMethods)
+        boolean toStringDelegated = false;
+        for (int i = 0; i < noninterceptedMethods.length; i++)
         {
+            Method delegatedMethod = noninterceptedMethods[i];
             if (isIgnoredMethod(delegatedMethod))
             {
                 continue;
             }
-
-            String methodDescriptor = Type.getMethodDescriptor(delegatedMethod);
-
-            //X TODO handle generic exception types?
-            Class[] exceptionTypes = delegatedMethod.getExceptionTypes();
-            String[] exceptionTypeNames = new String[exceptionTypes.length];
-            for (int i = 0; i < exceptionTypes.length; i++)
-            {
-                exceptionTypeNames[i] = Type.getType(exceptionTypes[i]).getInternalName();
-            }
-
-            int targetModifiers = delegatedMethod.getModifiers() & PROXYABLE_METHOD_MODIFIERS;
-
-            MethodVisitor mv = cw.visitMethod(targetModifiers, delegatedMethod.getName(), methodDescriptor, null, exceptionTypeNames);
-
-            // fill method body
-            mv.visitCode();
-
-            // load the contextual instance Provider
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, proxyClassFileName, FIELD_INSTANCE_PROVIDER, Type.getDescriptor(Provider.class));
-
-            // invoke the get() method on the Provider
-            mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, Type.getInternalName(Provider.class), "get", "()Ljava/lang/Object;", true);
-
-            // and convert the Object to the target class type
-            mv.visitTypeInsn(Opcodes.CHECKCAST, Type.getInternalName(classToProxy));
-
-
-            // now calculate the parameters
-            int offset = 1;
-            for (Class<?> aClass : delegatedMethod.getParameterTypes())
-            {
-                Type type = Type.getType(aClass);
-                mv.visitVarInsn(type.getOpcode(Opcodes.ILOAD), offset);
-                offset += type.getSize();
-            }
-
-            // and finally invoke the target method on the provided Contextual Instance
-            Type declaringClass = Type.getType(delegatedMethod.getDeclaringClass());
-            boolean interfaceMethod = Modifier.isInterface(delegatedMethod.getDeclaringClass().getModifiers());
-            mv.visitMethodInsn(interfaceMethod ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL,
-                               declaringClass.getInternalName(), delegatedMethod.getName(), methodDescriptor, interfaceMethod);
-
-            generateReturn(mv, delegatedMethod);
-
-            mv.visitMaxs(-1, -1);
-
-            mv.visitEnd();
+            toStringDelegated |= delegatedMethod.getParameterCount() == 0 && "toString".equals(delegatedMethod.getName());
+            delegateMethod(cw, proxyClassFileName, classToProxy, delegatedMethod);
         }
 
+        // Class#getMethods() of an interface does not contain Object#toString(), but a client proxy
+        // must forward it to the contextual instance (CDI spec, "Client proxies")
+        if (!toStringDelegated && classToProxy.isInterface())
+        {
+            delegateMethod(cw, proxyClassFileName, classToProxy, OBJECT_TO_STRING);
+        }
+    }
+
+    private void delegateMethod(ClassWriter cw, String proxyClassFileName, Class<?> classToProxy, Method delegatedMethod)
+    {
+        String methodDescriptor = Type.getMethodDescriptor(delegatedMethod);
+
+        //X TODO handle generic exception types?
+        Class[] exceptionTypes = delegatedMethod.getExceptionTypes();
+        String[] exceptionTypeNames = new String[exceptionTypes.length];
+        for (int i = 0; i < exceptionTypes.length; i++)
+        {
+            exceptionTypeNames[i] = Type.getType(exceptionTypes[i]).getInternalName();
+        }
+
+        int targetModifiers = delegatedMethod.getModifiers() & PROXYABLE_METHOD_MODIFIERS;
+
+        MethodVisitor mv = cw.visitMethod(targetModifiers, delegatedMethod.getName(), methodDescriptor, null, exceptionTypeNames);
+
+        // fill method body
+        mv.visitCode();
+
+        // load the contextual instance Provider
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitFieldInsn(Opcodes.GETFIELD, proxyClassFileName, FIELD_INSTANCE_PROVIDER, Type.getDescriptor(Provider.class));
+
+        // invoke the get() method on the Provider
+        mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, Type.getInternalName(Provider.class), "get", "()Ljava/lang/Object;", true);
+
+        // and convert the Object to the target class type
+        mv.visitTypeInsn(Opcodes.CHECKCAST, Type.getInternalName(classToProxy));
+
+
+        // now calculate the parameters
+        int offset = 1;
+        for (Class<?> aClass : delegatedMethod.getParameterTypes())
+        {
+            Type type = Type.getType(aClass);
+            mv.visitVarInsn(type.getOpcode(Opcodes.ILOAD), offset);
+            offset += type.getSize();
+        }
+
+        // and finally invoke the target method on the provided Contextual Instance
+        Type declaringClass = Type.getType(delegatedMethod.getDeclaringClass());
+        boolean interfaceMethod = Modifier.isInterface(delegatedMethod.getDeclaringClass().getModifiers());
+        mv.visitMethodInsn(interfaceMethod ? Opcodes.INVOKEINTERFACE : Opcodes.INVOKEVIRTUAL,
+                           declaringClass.getInternalName(), delegatedMethod.getName(), methodDescriptor, interfaceMethod);
+
+        generateReturn(mv, delegatedMethod);
+
+        mv.visitMaxs(-1, -1);
+
+        mv.visitEnd();
     }
 
     private boolean isIgnoredMethod(final Method delegatedMethod)
