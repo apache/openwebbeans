@@ -62,7 +62,11 @@ public class WrappedMethodExpression extends MethodExpression
     @Override
     public boolean equals(Object obj)
     {
-        return obj == this || delegate.equals(obj);
+        if (obj instanceof WrappedMethodExpression)
+        {
+            return delegate.equals(((WrappedMethodExpression) obj).delegate);
+        }
+        return delegate.equals(obj);
     }
 
     @Override
