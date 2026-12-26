@@ -18,12 +18,14 @@
  */
 package org.apache.webbeans.config;
 
+import java.io.Serializable;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Type;
 
 
-public class OwbGenericArrayTypeImpl implements GenericArrayType
+public class OwbGenericArrayTypeImpl implements GenericArrayType, Serializable
 {
+    private static final long serialVersionUID = 1L;
 
     private Type componentType;
     

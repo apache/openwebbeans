@@ -26,6 +26,7 @@ import java.lang.reflect.GenericDeclaration;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
@@ -39,6 +40,7 @@ import java.util.Set;
 import org.apache.webbeans.config.OwbGenericArrayTypeImpl;
 import org.apache.webbeans.config.OwbParametrizedTypeImpl;
 import org.apache.webbeans.config.OwbTypeVariableImpl;
+import org.apache.webbeans.config.OwbTypeVariableReference;
 import org.apache.webbeans.config.OwbWildcardTypeImpl;
 
 /**
@@ -1198,5 +1200,50 @@ public final class GenericsUtil
     public static Type resolveType(ParameterizedType parameterizedType, Type metadataType)
     {
         return resolveType(parameterizedType, metadataType, newSeenList());
+    }
+
+    /**
+     * Problem: the generic types of the JDK are not Serializable, so an Instance that holds one cannot be serialized.
+     * Solution: copy the type to OWB types, which are Serializable. Deserialization returns a type that is equal to the original.
+     * Use the result only to write it to a stream, because it can contain an {@link OwbTypeVariableReference}.
+     */
+    public static Type toSerializableType(Type type)
+    {
+        if (type instanceof ParameterizedType)
+        {
+            ParameterizedType parameterizedType = (ParameterizedType)type;
+            return new OwbParametrizedTypeImpl(
+                toSerializableType(parameterizedType.getOwnerType()),
+                parameterizedType.getRawType(),
+                toSerializableTypes(parameterizedType.getActualTypeArguments()));
+        }
+        else if (type instanceof WildcardType)
+        {
+            WildcardType wildcardType = (WildcardType)type;
+            return new OwbWildcardTypeImpl(toSerializableTypes(wildcardType.getUpperBounds()), toSerializableTypes(wildcardType.getLowerBounds()));
+        }
+        else if (type instanceof GenericArrayType)
+        {
+            return createArrayType(toSerializableType(((GenericArrayType)type).getGenericComponentType()));
+        }
+        else if (type instanceof TypeVariable && !Proxy.isProxyClass(type.getClass()))
+        {
+            return new OwbTypeVariableReference((TypeVariable<?>)type);
+        }
+        else
+        {
+            // a Class is Serializable. The proxies of OwbTypeVariableImpl are not, because their bounds can differ from the declaration
+            return type;
+        }
+    }
+
+    private static Type[] toSerializableTypes(Type[] types)
+    {
+        Type[] serializableTypes = new Type[types.length];
+        for (int i = 0; i < types.length; i++)
+        {
+            serializableTypes[i] = toSerializableType(types[i]);
+        }
+        return serializableTypes;
     }
 }
