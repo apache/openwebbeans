@@ -524,7 +524,7 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
     {
         if (alternative == null)
         {
-            alternative = webBeansContext.getWebBeansUtil().isDeclaredAlternative(annotated, stereotypes);
+            alternative = webBeansContext.getWebBeansUtil().isAlternative(annotated, stereotypes);
         }
     }
 

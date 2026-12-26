@@ -915,7 +915,7 @@ public final class WebBeansUtil
 
     public boolean isBeanEnabled(AnnotatedType<?> at, Set<Class<? extends Annotation>> stereotypes)
     {
-        boolean isAlternative = isDeclaredAlternative(at, stereotypes);
+        boolean isAlternative = isAlternative(at, stereotypes);
         if (!isAlternative)
         {
             return true;
@@ -973,12 +973,15 @@ public final class WebBeansUtil
     }
 
     /**
-     * Like {@link #isAlternative(Annotated, Set)}, but also honors stereotype definitions registered via
-     * {@link jakarta.enterprise.inject.spi.BeforeBeanDiscovery#addStereotype(Class, Annotation...)}.
+     * @return true if the bean or one of its stereotypes is marked as {@link Alternative}. This includes stereotype
+     * definitions registered by extensions, but doesn't tell whether the alternative is selected.
      */
-    public boolean isDeclaredAlternative(Annotated annotated, Set<Class<? extends Annotation>> stereotypes)
+    public boolean isAlternative(Annotated annotated, Set<Class<? extends Annotation>> stereotypes)
     {
-        return isAlternative(annotated, stereotypes) || hasAlternativeStereotype(stereotypes);
+        Asserts.assertNotNull(annotated, "annotated");
+        Asserts.assertNotNull(stereotypes, "stereotypes");
+
+        return annotated.getAnnotation(Alternative.class) != null || hasAlternativeStereotype(stereotypes);
     }
 
     private boolean hasAlternativeStereotype(Set<Class<? extends Annotation>> stereotypes)
@@ -991,39 +994,6 @@ public final class WebBeansUtil
             }
         }
         return false;
-    }
-
-    /**
-     * Only considers annotations declared on the stereotype classes.
-     * Use {@link #isDeclaredAlternative(Annotated, Set)} to include registered stereotype definitions.
-     */
-    public static boolean isAlternative(Annotated annotated, Set<Class<? extends Annotation>> stereotypes)
-    {
-        Asserts.assertNotNull(annotated, "annotated");
-        Asserts.assertNotNull(stereotypes, "stereotypes");
-
-        boolean alternative = false;
-
-        if(annotated.getAnnotation(Alternative.class) != null)
-        {
-            alternative = true;
-        }
-
-        if(!alternative)
-        {
-            for(Class<? extends Annotation> stereoType : stereotypes)
-            {
-                if(AnnotationUtil.hasClassAnnotation(stereoType, Alternative.class))
-                {
-                    alternative = true;
-                    break;
-                }
-            }
-
-        }
-
-        return alternative;
-
     }
 
     public void setBeanEnableFlagForProducerBean(InjectionTargetBean<?> parent, AbstractProducerBean<?> producer, Annotation[] annotations)
@@ -1055,8 +1025,8 @@ public final class WebBeansUtil
             // or the producer of an enabled bean is selected by a @Priority on itself or on one of its stereotypes
             boolean selectedByPriority = AnnotationUtil.hasAnnotation(annotations, Priority.class)
                     || stereotypes.stream().anyMatch(stereotype -> isStereotypeWithPriority(stereotype, stereotypes));
-            producer.setEnabled(isDeclaredAlternative(parent.getAnnotatedType(), parent.getStereotypes()) && webBeansContext.getAlternativesManager().isAlternative(parent) ||
-                                isDeclaredAlternative(parent.getAnnotatedType(), stereotypes) && webBeansContext.getAlternativesManager().isAlternative(producer) ||
+            producer.setEnabled(isAlternative(parent.getAnnotatedType(), parent.getStereotypes()) && webBeansContext.getAlternativesManager().isAlternative(parent) ||
+                                isAlternative(parent.getAnnotatedType(), stereotypes) && webBeansContext.getAlternativesManager().isAlternative(producer) ||
                                 selectedByPriority && parent.isEnabled());
         }
         else
@@ -1374,7 +1344,8 @@ public final class WebBeansUtil
             Annotation[] stereoTypes = annotationManager.getStereotypeMetaAnnotations(anns);
             for (Annotation stero : stereoTypes)
             {
-                if (annotationManager.hasInterceptorBindingMetaAnnotation(annotationManager.getStereotypeAnnotations(stero.annotationType())))
+                Set<Annotation> definition = annotationManager.getStereotypeDefinition(stero.annotationType());
+                if (annotationManager.hasInterceptorBindingMetaAnnotation(definition.toArray(new Annotation[0])))
                 {
                     hasClassInterceptors = true;
                     break;

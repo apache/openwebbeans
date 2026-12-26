@@ -69,6 +69,8 @@ public class RegisteredStereotypeCompositionTest extends AbstractUnitTest
             void addStereotypes(@Observes BeforeBeanDiscovery discovery)
             {
                 definitions.forEach(discovery::addStereotype);
+                // after the stereotypes using it
+                discovery.addScope(LateScoped.class, false, false);
             }
         });
         startContainer(classes);
@@ -130,6 +132,15 @@ public class RegisteredStereotypeCompositionTest extends AbstractUnitTest
         start(FirstBean.class);
         assertEquals(ApplicationScoped.class, getBean(FirstBean.class).getScope());
         assertEquals(Set.of(First.class, Second.class, Service.class), getBean(FirstBean.class).getStereotypes());
+    }
+
+    @Test
+    public void scopeRegisteredAfterNestedStereotypeIsApplied()
+    {
+        register(First.class, LateScopedDefinition.class);
+        register(Second.class, NamedFirstDefinition.class);
+        start(SecondBean.class);
+        assertEquals(LateScoped.class, getBean(SecondBean.class).getScope());
     }
 
     @Test
@@ -252,6 +263,24 @@ public class RegisteredStereotypeCompositionTest extends AbstractUnitTest
     @Alternative
     @Retention(RetentionPolicy.RUNTIME)
     public @interface Mock
+    {
+    }
+
+    /** Only becomes a scope through the extension */
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface LateScoped
+    {
+    }
+
+    @LateScoped
+    private static class LateScopedDefinition
+    {
+    }
+
+    /** Nested stereotypes are only resolved during registration if there is a qualifier */
+    @Named
+    @First
+    private static class NamedFirstDefinition
     {
     }
 

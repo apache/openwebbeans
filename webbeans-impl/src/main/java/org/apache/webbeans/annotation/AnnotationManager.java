@@ -162,7 +162,7 @@ public final class AnnotationManager
         Map<Class<? extends Annotation>, Annotation> annotationsFromSteretypes = new HashMap<>();
         for (Annotation stereoType : stereoTypes)
         {
-            Annotation[] stereotypeAnnotations = getStereotypeAnnotations(stereoType.annotationType());
+            Annotation[] stereotypeAnnotations = getStereotypeDefinition(stereoType.annotationType()).toArray(new Annotation[0]);
             if (hasInterceptorBindingMetaAnnotation(stereotypeAnnotations))
             {
                 Annotation[] steroInterceptorBindings = getInterceptorBindingMetaAnnotations(stereotypeAnnotations);
@@ -606,45 +606,25 @@ public final class AnnotationManager
      */
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
-        Set<Annotation> definition = new HashSet<>(Arrays.asList(getStereotypeAnnotations(stereotype)));
         Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
-        if (registered.stream().anyMatch(annotation -> beanManagerImpl.isScope(annotation.annotationType())))
-        {
-            definition.removeIf(annotation -> !registered.contains(annotation) && beanManagerImpl.isScope(annotation.annotationType()));
-        }
-        return definition;
-    }
-
-    /**
-     * Like {@link #getStereotypeDefinition(Class)}, but a registered scope does not remove a declared scope of another
-     * type. Use this if scopes are not relevant.
-     *
-     * @param stereotype type of the stereotype
-     * @return the declared annotations merged with the registered ones, which replace declared ones of the same type
-     */
-    public Annotation[] getStereotypeAnnotations(Class<? extends Annotation> stereotype)
-    {
-        Annotation[] declared = stereotype.getDeclaredAnnotations();
-        Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
-        if (registered.isEmpty())
-        {
-            return declared;
-        }
-
         Set<Class<? extends Annotation>> registeredTypes = new HashSet<>();
+        boolean scopeRegistered = false;
         for (Annotation annotation : registered)
         {
             registeredTypes.add(annotation.annotationType());
+            scopeRegistered |= beanManagerImpl.isScope(annotation.annotationType());
         }
-        List<Annotation> annotations = new ArrayList<>(registered);
-        for (Annotation annotation : declared)
+
+        Set<Annotation> definition = new HashSet<>(registered);
+        for (Annotation annotation : stereotype.getDeclaredAnnotations())
         {
-            if (!registeredTypes.contains(annotation.annotationType()))
+            Class<? extends Annotation> type = annotation.annotationType();
+            if (!registeredTypes.contains(type) && !(scopeRegistered && beanManagerImpl.isScope(type)))
             {
-                annotations.add(annotation);
+                definition.add(annotation);
             }
         }
-        return annotations.toArray(new Annotation[0]);
+        return definition;
     }
 
     /**
@@ -728,7 +708,7 @@ public final class AnnotationManager
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeAnnotations(ann.annotationType()), path);
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeDefinition(ann.annotationType()).toArray(new Annotation[0]), path);
                 Collections.addAll(interAnns, transitives);
                 path.remove(ann.annotationType());
             }
@@ -755,7 +735,7 @@ public final class AnnotationManager
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeAnnotations(ann));
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeDefinition(ann).toArray(new Annotation[0]));
 
                 for(Annotation transitive : transitives)
                 {
