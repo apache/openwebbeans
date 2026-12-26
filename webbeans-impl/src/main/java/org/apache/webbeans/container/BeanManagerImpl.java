@@ -1376,6 +1376,8 @@ public class BeanManagerImpl implements BeanManager, Referenceable
         if (!additionalScopes.contains(additionalScope))
         {
             additionalScopes.add(additionalScope);
+            // might have been looked up before it got registered
+            nonscopeAnnotations.remove(additionalScope.getScope());
         }
     }
 
