@@ -27,6 +27,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
@@ -321,7 +322,7 @@ public class DefaultBeanArchiveService implements BeanArchiveService
                     bdaInfo.setVersion(getTrimmedAttribute(webBeansRoot, "version"));
 
                     String beanDiscoveryMode = getTrimmedAttribute(webBeansRoot, "bean-discovery-mode");
-                    bdaInfo.setBeanDiscoveryMode(beanDiscoveryMode != null ? BeanDiscoveryMode.valueOf(beanDiscoveryMode.toUpperCase()) : null);
+                    bdaInfo.setBeanDiscoveryMode(beanDiscoveryMode != null ? BeanDiscoveryMode.valueOf(beanDiscoveryMode.toUpperCase(Locale.ROOT)) : null);
 
                     readBeanChildren(bdaInfo, webBeansRoot, beansXmlLocation);
                 }
