@@ -20,6 +20,7 @@ package org.apache.webbeans.annotation;
 
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
+import org.apache.webbeans.deployment.StereoTypeModel;
 import org.apache.webbeans.deployment.stereotype.IStereoTypeModel;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 
@@ -161,9 +162,10 @@ public final class AnnotationManager
         Map<Class<? extends Annotation>, Annotation> annotationsFromSteretypes = new HashMap<>();
         for (Annotation stereoType : stereoTypes)
         {
-            if (hasInterceptorBindingMetaAnnotation(stereoType.annotationType().getDeclaredAnnotations()))
+            Annotation[] stereotypeAnnotations = getStereotypeDefinition(stereoType.annotationType()).toArray(new Annotation[0]);
+            if (hasInterceptorBindingMetaAnnotation(stereotypeAnnotations))
             {
-                Annotation[] steroInterceptorBindings = getInterceptorBindingMetaAnnotations(stereoType.annotationType().getDeclaredAnnotations());
+                Annotation[] steroInterceptorBindings = getInterceptorBindingMetaAnnotations(stereotypeAnnotations);
 
                 for (Annotation ann : steroInterceptorBindings)
                 {
@@ -582,6 +584,80 @@ public final class AnnotationManager
         return result;
     }
 
+    /**
+     * Annotated discovery requires the {@link Stereotype} marker, either directly on the annotation or in its
+     * registered definition. This is intentionally stricter than {@link #isStereoTypeAnnotation(Class)}.
+     *
+     * @param clazz type of the annotation
+     * @return true if classes with the annotation are discovered in annotated bean archives
+     */
+    public boolean isBeanDefiningStereotype(Class<? extends Annotation> clazz)
+    {
+        return clazz.isAnnotationPresent(Stereotype.class)
+                || AnnotationUtil.hasAnnotation(getRegisteredStereotypeDefinition(clazz), Stereotype.class);
+    }
+
+    /**
+     * Returns the annotations declared on the stereotype merged with its registered definition.
+     * Registered annotations replace declared ones of the same type, a registered scope replaces the declared scope.
+     *
+     * @param stereotype type of the stereotype
+     * @return a new, mutable set
+     */
+    public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
+    {
+        Set<Annotation> registered = getRegisteredStereotypeDefinition(stereotype);
+        Set<Class<? extends Annotation>> registeredTypes = new HashSet<>();
+        boolean scopeRegistered = false;
+        for (Annotation annotation : registered)
+        {
+            registeredTypes.add(annotation.annotationType());
+            scopeRegistered |= beanManagerImpl.isScope(annotation.annotationType());
+        }
+
+        Set<Annotation> definition = new HashSet<>(registered);
+        for (Annotation annotation : stereotype.getDeclaredAnnotations())
+        {
+            Class<? extends Annotation> type = annotation.annotationType();
+            if (!registeredTypes.contains(type) && !(scopeRegistered && beanManagerImpl.isScope(type)))
+            {
+                definition.add(annotation);
+            }
+        }
+        return definition;
+    }
+
+    /**
+     * @param stereotype type of the stereotype
+     * @param annotationType type of the annotation to look up
+     * @return the annotation from the registered definition, else the one on the stereotype class, else null
+     */
+    public <A extends Annotation> A getStereotypeAnnotation(Class<? extends Annotation> stereotype, Class<A> annotationType)
+    {
+        for (Annotation annotation : getRegisteredStereotypeDefinition(stereotype))
+        {
+            if (annotation.annotationType() == annotationType)
+            {
+                return annotationType.cast(annotation);
+            }
+        }
+        return stereotype.getAnnotation(annotationType);
+    }
+
+    private Set<Annotation> getRegisteredStereotypeDefinition(Class<? extends Annotation> stereotype)
+    {
+        return webBeansContext.getStereoTypeManager().getStereoTypeModel(stereotype.getName()) instanceof StereoTypeModel model
+                ? model.getDefinition() : Collections.emptySet();
+    }
+
+    /**
+     * Must be called after registering a stereotype, as annotations composed of it become stereotypes as well.
+     */
+    public void clearStereotypeCache()
+    {
+        checkedStereotypeAnnotations.clear();
+    }
+
     public boolean hasStereoTypeMetaAnnotation(Set<Class<? extends Annotation>> anns)
     {
         Asserts.assertNotNull(anns, Asserts.PARAM_NAME_ANNOTATION);
@@ -614,18 +690,27 @@ public final class AnnotationManager
 
     public Annotation[] getStereotypeMetaAnnotations(Annotation[] anns)
     {
+        return getStereotypeMetaAnnotations(anns, new HashSet<>());
+    }
+
+    /**
+     * @param path the stereotypes currently being resolved, as registered definitions can refer to each other
+     */
+    private Annotation[] getStereotypeMetaAnnotations(Annotation[] anns, Set<Class<? extends Annotation>> path)
+    {
         Asserts.assertNotNull(anns, Asserts.PARAM_NAME_ANNOTATION);
         List<Annotation> interAnns = new ArrayList<>();
 
         for (Annotation ann : anns)
         {
-            if (isStereoTypeAnnotation(ann.annotationType()))
+            if (isStereoTypeAnnotation(ann.annotationType()) && path.add(ann.annotationType()))
             {
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getTransitiveStereoTypes(ann.annotationType().getDeclaredAnnotations());
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeDefinition(ann.annotationType()).toArray(new Annotation[0]), path);
                 Collections.addAll(interAnns, transitives);
+                path.remove(ann.annotationType());
             }
         }
 
@@ -650,7 +735,7 @@ public final class AnnotationManager
                 interAnns.add(ann);
 
                 //check for transitive
-                Annotation[] transitives = getTransitiveStereoTypes(ann.getDeclaredAnnotations());
+                Annotation[] transitives = getStereotypeMetaAnnotations(getStereotypeDefinition(ann).toArray(new Annotation[0]));
 
                 for(Annotation transitive : transitives)
                 {
@@ -659,11 +744,6 @@ public final class AnnotationManager
             }
         }
         return interAnns;
-    }
-
-    private Annotation[] getTransitiveStereoTypes(Annotation[] anns)
-    {
-        return getStereotypeMetaAnnotations(anns);
     }
 
     /**
@@ -741,8 +821,6 @@ public final class AnnotationManager
                 }
             }
         }
-
-        checkedStereotypeAnnotations.remove(clazz);
     }
 
     public void checkInterceptorResolverParams(Annotation... interceptorBindings)

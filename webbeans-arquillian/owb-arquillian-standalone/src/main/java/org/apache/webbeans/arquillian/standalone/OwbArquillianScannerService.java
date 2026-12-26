@@ -300,7 +300,7 @@ public class OwbArquillianScannerService implements BdaScannerService
         Class<? extends Annotation> annotationType = annotation.annotationType();
         boolean isBeanAnnotation = beanManager.isScope(annotationType);
         isBeanAnnotation |= annotationType.equals(Decorator.class) || annotationType.equals(Interceptor.class);
-        isBeanAnnotation = isBeanAnnotation || beanManager.isStereotype(annotationType);
+        isBeanAnnotation = isBeanAnnotation || webBeansContext.getAnnotationManager().isBeanDefiningStereotype(annotationType);
 
         return isBeanAnnotation;
     }

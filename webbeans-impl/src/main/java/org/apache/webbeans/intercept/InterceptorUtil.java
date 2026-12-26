@@ -23,6 +23,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import jakarta.enterprise.inject.spi.AnnotatedMethod;
 import jakarta.enterprise.inject.spi.AnnotatedType;
@@ -100,7 +101,8 @@ public final class InterceptorUtil
             Annotation[] stereoTypes = annotationManager.getStereotypeMetaAnnotations(clazz.getDeclaredAnnotations());
             for (Annotation stero : stereoTypes)
             {
-                if (annotationManager.hasInterceptorBindingMetaAnnotation(stero.annotationType().getDeclaredAnnotations()))
+                Set<Annotation> definition = annotationManager.getStereotypeDefinition(stero.annotationType());
+                if (annotationManager.hasInterceptorBindingMetaAnnotation(definition.toArray(new Annotation[0])))
                 {
                     hasClassInterceptors = true;
                     break;

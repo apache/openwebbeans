@@ -831,7 +831,7 @@ public abstract class AbstractMetaDataDiscovery implements BdaScannerService
             isBeanAnnotation = DEPENDENT_CLASS.equals(annotationName) || webBeansContext().getBeanManagerImpl().isNormalScope(annotationType);
             if (!isBeanAnnotation)
             {
-                isBeanAnnotation = webBeansContext().getBeanManagerImpl().isStereotype(annotationType);
+                isBeanAnnotation = webBeansContext().getAnnotationManager().isBeanDefiningStereotype(annotationType);
             }
             annotationCache.put(annotationName, isBeanAnnotation);
 

@@ -101,6 +101,7 @@ public class BeforeBeanDiscoveryImpl extends EventBase implements BeforeBeanDisc
         webBeansContext.getAnnotationManager().checkStereoTypeClass(stereotype, stereotypeDef);
         StereoTypeModel model = new StereoTypeModel(webBeansContext, stereotype, stereotypeDef);
         webBeansContext.getStereoTypeManager().addStereoTypeModel(model);
+        webBeansContext.getAnnotationManager().clearStereotypeCache();
     }
 
     /**

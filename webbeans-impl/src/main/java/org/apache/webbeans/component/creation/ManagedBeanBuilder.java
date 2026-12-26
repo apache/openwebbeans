@@ -19,6 +19,7 @@
 package org.apache.webbeans.component.creation;
 
 import java.lang.annotation.Annotation;
+import java.util.Objects;
 import java.util.Set;
 
 import jakarta.annotation.Priority;
@@ -84,14 +85,18 @@ public class ManagedBeanBuilder<T, M extends ManagedBean<T>>
 
     private void checkStereotypes(Set<Class<? extends Annotation>> stereotypes)
     {
-        if (stereotypes != null && stereotypes.size() > 1)
+        // a priority on the bean itself overrides the ones of its stereotypes
+        if (stereotypes != null && stereotypes.size() > 1 && annotatedType.getAnnotation(Priority.class) == null)
         {
             long stereoTypesWithPriority = stereotypes.stream()
-                .filter(s -> s.getAnnotation(Priority.class) != null)
+                .map(s -> webBeansContext.getAnnotationManager().getStereotypeAnnotation(s, Priority.class))
+                .filter(Objects::nonNull)
+                .map(Priority::value)
+                .distinct()
                 .count();
             if (stereoTypesWithPriority > 1)
             {
-                throw new WebBeansConfigurationException("More than one Stereotype with @Priority on a bean is not allowed!");
+                throw new WebBeansConfigurationException("More than one Stereotype with different @Priority values on a bean is not allowed!");
             }
         }
 
