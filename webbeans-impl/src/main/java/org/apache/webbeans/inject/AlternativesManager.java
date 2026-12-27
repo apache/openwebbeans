@@ -32,7 +32,6 @@ import jakarta.enterprise.inject.spi.Prioritized;
 
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
-import org.apache.webbeans.util.AnnotationUtil;
 import org.apache.webbeans.util.PriorityClasses;
 
 /**
@@ -95,7 +94,7 @@ public class AlternativesManager
             boolean ok = false;
             if(webBeansContext.getAnnotationManager().isStereoTypeAnnotation(stereo))
             {
-                if(AnnotationUtil.hasClassAnnotation(stereo, Alternative.class))
+                if(webBeansContext.getAnnotationManager().getStereotypeAnnotation(stereo, Alternative.class) != null)
                 {
                     ok = true;
 
@@ -206,7 +205,7 @@ public class AlternativesManager
         Boolean isAlternative = notEnabledStereotypeAlternatives.get(stereo);
         if (isAlternative == null)
         {
-            isAlternative = AnnotationUtil.hasClassAnnotation(stereo, Alternative.class);
+            isAlternative = webBeansContext.getAnnotationManager().getStereotypeAnnotation(stereo, Alternative.class) != null;
             notEnabledStereotypeAlternatives.putIfAbsent(stereo, isAlternative);
         }
 

@@ -67,6 +67,7 @@ public class StereoTypeModel implements IStereoTypeModel
     private static final Logger logger = WebBeansLoggerFacade.getLogger(StereoTypeModel.class);
 
     private boolean named;
+    private final Set<Annotation> definition;
 
     /**
      * Creates a new instance of the stereotype model for
@@ -82,11 +83,17 @@ public class StereoTypeModel implements IStereoTypeModel
     public StereoTypeModel(WebBeansContext webBeansContext, Class<? extends Annotation> clazz, Annotation[] annotationDefs)
     {
         name = clazz.getName();
+        definition = Set.copyOf(Arrays.asList(annotationDefs));
 
         configAnnotations(clazz, webBeansContext, annotationDefs);
         
     }
     
+    public Set<Annotation> getDefinition()
+    {
+        return definition;
+    }
+
     private void configAnnotations(Class<? extends Annotation> clazz, WebBeansContext webBeansContext, Annotation... annotations)
     {
         if(clazz.getAnnotation(Typed.class) != null)
@@ -149,6 +156,12 @@ public class StereoTypeModel implements IStereoTypeModel
             for (Annotation is : isy)
             {
                 Target innerStereo = is.annotationType().getAnnotation(Target.class);
+                if (innerStereo == null || outerStereo == null)
+                {
+                    // applicable everywhere
+                    inherits.add(is);
+                    continue;
+                }
 
                 ElementType[] innerValues = innerStereo.value();
                 ElementType[] outerValues = outerStereo.value();
