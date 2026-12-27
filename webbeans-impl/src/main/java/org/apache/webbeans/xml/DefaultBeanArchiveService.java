@@ -27,6 +27,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.logging.Level;
@@ -312,7 +313,7 @@ public class DefaultBeanArchiveService implements BeanArchiveService
                     bdaInfo.setVersion(getTrimmedAttribute(webBeansRoot, "version"));
 
                     String beanDiscoveryMode = getTrimmedAttribute(webBeansRoot, "bean-discovery-mode");
-                    BeanDiscoveryMode mode = beanDiscoveryMode != null ? BeanDiscoveryMode.valueOf(beanDiscoveryMode.toUpperCase()) : null;
+                    BeanDiscoveryMode mode = beanDiscoveryMode != null ? BeanDiscoveryMode.valueOf(beanDiscoveryMode.toUpperCase(Locale.ROOT)) : null;
                     if (mode == null && isCdi41OrLater(bdaInfo.getVersion()))
                     {
                         // CDI 4.1+: default bean-discovery-mode is "annotated" when the attribute is omitted
