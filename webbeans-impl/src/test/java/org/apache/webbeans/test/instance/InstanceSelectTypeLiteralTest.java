@@ -40,6 +40,7 @@ import java.util.Set;
 
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.container.InjectionResolver;
+import org.apache.webbeans.exception.WebBeansConfigurationException;
 import org.apache.webbeans.inject.instance.InstanceImpl;
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.apache.webbeans.test.util.Serializations;
@@ -63,7 +64,18 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
     @Test
     public void selectResolvesParameterizedType()
     {
-        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        assertSelectResolvesParameterizedType("false");
+    }
+
+    @Test
+    public void selectResolvesParameterizedTypeWithFastMatching()
+    {
+        assertSelectResolvesParameterizedType("true");
+    }
+
+    private void assertSelectResolvesParameterizedType(String fastMatching)
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, fastMatching);
         startContainer(MapProducer.class);
 
         Map<String, String> headers = CDI.current().select(new TypeLiteral<Map<String, String>>()
@@ -78,7 +90,18 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
     @Test
     public void selectDoesNotResolveOtherTypeParameters()
     {
-        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, "false");
+        assertSelectDoesNotResolveOtherTypeParameters("false");
+    }
+
+    @Test
+    public void selectDoesNotResolveOtherTypeParametersWithFastMatching()
+    {
+        assertSelectDoesNotResolveOtherTypeParameters("true");
+    }
+
+    private void assertSelectDoesNotResolveOtherTypeParameters(String fastMatching)
+    {
+        addConfiguration(OpenWebBeansConfiguration.FAST_MATCHING, fastMatching);
         startContainer(MapProducer.class);
 
         Instance<Map<String, String>> attributes = CDI.current().select(new TypeLiteral<Map<String, String>>()
@@ -88,6 +111,19 @@ public class InstanceSelectTypeLiteralTest extends AbstractUnitTest
         });
 
         Assert.assertTrue(attributes.isUnsatisfied());
+    }
+
+    @Test
+    public void selectGenericArrayTypeIsRejected()
+    {
+        startContainer(MapProducer.class);
+
+        Instance<Set<String>[]> arrays = CDI.current().select(new TypeLiteral<Set<String>[]>()
+        {
+        });
+        WebBeansConfigurationException failure = Assert.assertThrows(WebBeansConfigurationException.class, arrays::isUnsatisfied);
+
+        Assert.assertEquals("Injection point type must be a Class or a ParameterizedType: java.util.Set<java.lang.String>[]", failure.getMessage());
     }
 
     @Test
