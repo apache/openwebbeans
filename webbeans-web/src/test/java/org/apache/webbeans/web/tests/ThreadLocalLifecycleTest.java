@@ -33,6 +33,7 @@ import jakarta.enterprise.context.BeforeDestroyed;
 import jakarta.enterprise.context.BusyConversationException;
 import jakarta.enterprise.context.ContextNotActiveException;
 import jakarta.enterprise.context.Conversation;
+import jakarta.enterprise.context.Destroyed;
 import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.context.ConversationScoped;
@@ -41,6 +42,7 @@ import jakarta.enterprise.context.SessionScoped;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequestEvent;
 import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpSessionEvent;
 
 import org.apache.webbeans.el.ELContextStore;
 import org.apache.webbeans.servlet.WebBeansConfigurationListener;
@@ -482,6 +484,75 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
     }
 
     @Test
+    public void failedBeforeDestroyedObserverStillDestroysExpiredSession() throws Exception
+    {
+        assertExpiredSessionFailureCleanup(true);
+    }
+
+    @Test
+    public void failedDestroyedObserverStillReleasesExpiredSession() throws Exception
+    {
+        assertExpiredSessionFailureCleanup(false);
+    }
+
+    /**
+     * Two sessions expire on a thread without a request, the observer fails for the first one.
+     */
+    private void assertExpiredSessionFailureCleanup(final boolean beforeDestroyed) throws Exception
+    {
+        final WebContextsService service = startWebContainer();
+        final WebBeansConfigurationListener listener = new LifecycleListener(getLifecycle());
+        final ExpiredSession failing = new ExpiredSession();
+        final ExpiredSession next = new ExpiredSession();
+        final ExecutorService worker = Executors.newSingleThreadExecutor();
+        try
+        {
+            worker.submit(() ->
+            {
+                final SessionBean failingInstance = useSession(service, failing);
+                final SessionBean nextInstance = useSession(service, next);
+                assertNotSame(failingInstance, nextInstance);
+
+                final RuntimeException failure = failing.fail(beforeDestroyed);
+                assertFailure(failure, () -> listener.sessionDestroyed(new HttpSessionEvent(failing)));
+                assertEquals(1, failingInstance.destructions);
+                assertEquals(1, failing.destroyedEvents);
+                assertClean(service);
+
+                listener.sessionDestroyed(new HttpSessionEvent(next));
+                assertEquals(1, nextInstance.destructions);
+                assertEquals(1, next.destroyedEvents);
+                assertEquals(1, failingInstance.destructions);
+                assertClean(service);
+                return null;
+            }).get(10, TimeUnit.SECONDS);
+        }
+        finally
+        {
+            stop(worker);
+        }
+    }
+
+    private SessionBean useSession(final WebContextsService service, final HttpSession session)
+    {
+        final AttributeRequest request = new AttributeRequest();
+        request.session = session;
+        final ServletRequestEvent event = new ServletRequestEvent(new MockServletContext(), request);
+        service.startContext(RequestScoped.class, event);
+        try
+        {
+            final SessionBean proxy = getInstance(SessionBean.class);
+            final SessionBean instance = proxy.instance();
+            assertSame(instance, proxy.instance());
+            return instance;
+        }
+        finally
+        {
+            service.endContext(RequestScoped.class, event);
+        }
+    }
+
+    @Test
     public void differentNestedRequestRestoresOuterContextualInstances() throws Exception
     {
         final WebContextsService service = startWebContainer();
@@ -680,7 +751,8 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
     private WebContextsService startWebContainer()
     {
         addService(ContextsService.class, WebContextsService.class);
-        startContainer(RequestBean.class, SessionBean.class, ConversationBean.class, RequestLifecycleObserver.class);
+        startContainer(RequestBean.class, SessionBean.class, ConversationBean.class, RequestLifecycleObserver.class,
+                SessionLifecycleObserver.class);
         final WebContextsService service = (WebContextsService) getWebBeansContext().getContextsService();
         service.setSupportConversations(true);
         return service;
@@ -834,6 +906,39 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
         }
     }
 
+    private static final class ExpiredSession extends MockHttpSession
+    {
+        private int destroyedEvents;
+        private RuntimeException beforeDestroyedFailure;
+        private RuntimeException destroyedFailure;
+
+        private RuntimeException fail(final boolean beforeDestroyed)
+        {
+            final RuntimeException failure = new IllegalStateException("session observer failed");
+            if (beforeDestroyed)
+            {
+                beforeDestroyedFailure = failure;
+            }
+            else
+            {
+                destroyedFailure = failure;
+            }
+            return failure;
+        }
+
+        @Override
+        public int getMaxInactiveInterval()
+        {
+            return 1;
+        }
+
+        @Override
+        public long getLastAccessedTime()
+        {
+            return 0;
+        }
+    }
+
     private static final class LifecycleListener extends WebBeansConfigurationListener
     {
         private LifecycleListener(final ContainerLifecycle lifecycle)
@@ -871,6 +976,30 @@ public class ThreadLocalLifecycleTest extends AbstractUnitTest
                 if (request.destructionFailure != null)
                 {
                     throw request.destructionFailure;
+                }
+            }
+        }
+    }
+
+    public static class SessionLifecycleObserver
+    {
+        public void beforeDestroyed(@Observes @BeforeDestroyed(SessionScoped.class) final Object payload)
+        {
+            if (payload instanceof ExpiredSession && ((ExpiredSession) payload).beforeDestroyedFailure != null)
+            {
+                throw ((ExpiredSession) payload).beforeDestroyedFailure;
+            }
+        }
+
+        public void destroyed(@Observes @Destroyed(SessionScoped.class) final Object payload)
+        {
+            if (payload instanceof ExpiredSession)
+            {
+                final ExpiredSession session = (ExpiredSession) payload;
+                session.destroyedEvents++;
+                if (session.destroyedFailure != null)
+                {
+                    throw session.destroyedFailure;
                 }
             }
         }

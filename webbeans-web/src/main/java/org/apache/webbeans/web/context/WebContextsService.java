@@ -815,16 +815,7 @@ public class WebContextsService extends AbstractContextsService
                 || requestContext.getServletRequest().getSession(false) == null
                 || sessionIsExpiring)
             {
-                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                    session != null ? session : new Object(), BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED);
-
-                context.destroy();
-
-                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                    session != null ? session : new Object(), DestroyedLiteral.INSTANCE_SESSION_SCOPED);
-
-                // Clear thread locals
-                state.sessionContext = null;
+                destroySessionContext(state, context, session != null ? session : new Object());
             }
             else
             {
@@ -838,6 +829,37 @@ public class WebContextsService extends AbstractContextsService
         SessionScopedBeanInterceptorHandler.removeThreadLocals();
     }
 
+    /**
+     * An observer failure is propagated, but it neither keeps the beans alive nor the context associated.
+     */
+    private void destroySessionContext(final ContextState state, final SessionContext context, final Object payload)
+    {
+        try
+        {
+            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                    payload, BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED);
+        }
+        finally
+        {
+            try
+            {
+                context.destroy();
+            }
+            finally
+            {
+                try
+                {
+                    webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                            payload, DestroyedLiteral.INSTANCE_SESSION_SCOPED);
+                }
+                finally
+                {
+                    state.sessionContext = null;
+                    SessionScopedBeanInterceptorHandler.removeThreadLocals();
+                }
+            }
+        }
+    }
 
     /**
      * @return {@code true} if the sessino is currently expiring or has already expired
