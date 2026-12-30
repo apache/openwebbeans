@@ -18,7 +18,10 @@
  */
 package org.apache.webbeans.test.portable;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,6 +32,7 @@ import jakarta.enterprise.inject.spi.AnnotatedMethod;
 import jakarta.enterprise.inject.spi.AnnotatedType;
 import jakarta.enterprise.inject.spi.BeanManager;
 
+import org.apache.webbeans.container.AnnotatedTypeWrapper;
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.junit.Before;
 import org.junit.Test;
@@ -52,6 +56,41 @@ public class AnnotatedTypeImplTest
     public void setup()
     {
         startContainer(new ArrayList<Class<?>>());
+    }
+
+    @Test
+    public void extensionSuppliedDefaultMethodsRespectOverrides()
+    {
+        AnnotatedType<Implementation> original = getBeanManager().createAnnotatedType(Implementation.class);
+        var factory = getWebBeansContext().getAnnotatedElementFactory();
+        Set<AnnotatedMethod<? super Implementation>> methods = new HashSet<>(original.getMethods());
+        for (Method method : Defaults.class.getDeclaredMethods())
+        {
+            methods.add(factory.newAnnotatedMethod(method, original));
+        }
+        AnnotatedType<Implementation> extended = new AnnotatedTypeWrapper<>(null, original, "defaults")
+        {
+            @Override
+            public Set<AnnotatedMethod<? super Implementation>> getMethods()
+            {
+                return methods;
+            }
+        };
+        assertEquals(0, original.getMethods().stream().filter(m -> m.getJavaMember().isDefault()).count());
+        assertEquals(java.util.List.of("inherited"), factory.getFilteredAnnotatedMethods(extended).stream()
+                .map(AnnotatedMethod::getJavaMember).filter(Method::isDefault).map(Method::getName).toList());
+    }
+
+    public interface Defaults
+    {
+        default void inherited() {}
+        default void overridden() {}
+    }
+
+    public static class Implementation implements Defaults
+    {
+        @Override
+        public void overridden() {}
     }
 
     @Test
