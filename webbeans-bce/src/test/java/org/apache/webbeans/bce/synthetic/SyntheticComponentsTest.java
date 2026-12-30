@@ -170,6 +170,28 @@ public class SyntheticComponentsTest
     }
 
     @Test
+    public void destroysPassivatedHandleOnce() throws Exception
+    {
+        try (SeContainer container = startWithoutExtensionScanning(); Lookup owner = new Lookup())
+        {
+            Instance<Object> creator = owner.open(container.getBeanManager().createCreationalContext(null), false);
+            Instance.Handle<Connection> handle = creator.select(Connection.class).getHandle();
+            handle.get();
+            Object[] restored = (Object[]) deserialize(serialize(new Object[]{owner, handle}));
+            Instance.Handle<?> copy = (Instance.Handle<?>) restored[1];
+            Connection connection = (Connection) copy.get();
+            assertEquals(Connection.class, copy.getBean().getBeanClass());
+            assertEquals(0, connection.closes);
+            copy.destroy();
+            assertEquals(1, connection.closes);
+            copy.close();
+            ((Lookup) restored[0]).close();
+            assertEquals(1, connection.closes);
+            assertThrows(IllegalStateException.class, copy::get);
+        }
+    }
+
+    @Test
     public void disposesPassivatedLookupAndDependents() throws Exception
     {
         try (SeContainer container = startWithoutExtensionScanning())

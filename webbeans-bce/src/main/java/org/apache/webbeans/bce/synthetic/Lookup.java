@@ -49,8 +49,7 @@ import org.apache.webbeans.inject.impl.InjectionPointImpl;
 import org.apache.webbeans.inject.instance.InstanceImpl;
 
 /**
- * Owns the dependent objects of a synthetic creator or disposer. An explicit
- * BeanManager lookup uses the same selection tree with manual destruction.
+ * Owns the dependent objects of a synthetic creator or disposer.
  */
 @Typed(Lookup.class)
 class Lookup implements AutoCloseable, Serializable
@@ -156,7 +155,7 @@ class Lookup implements AutoCloseable, Serializable
         @Override
         public <U extends T> Instance<U> select(Class<U> subtype, Annotation... additional)
         {
-            return selectType(subtype, additional);
+            return selectType(subtype == null ? type : subtype, additional);
         }
 
         @Override
@@ -167,7 +166,7 @@ class Lookup implements AutoCloseable, Serializable
 
         private <U extends T> Instance<U> selectType(Type subtype, Annotation[] additional)
         {
-            Annotation[] combined = additional.length == 0 ? qualifiers : Stream.concat(Arrays.stream(qualifiers)
+            Annotation[] combined = additional == null || additional.length == 0 ? qualifiers : Stream.concat(Arrays.stream(qualifiers)
                     .filter(q -> q.annotationType() != Any.class && q != DefaultLiteral.INSTANCE), Arrays.stream(additional))
                     .toArray(Annotation[]::new);
             return new Selection<>(this, subtype, combined);
@@ -238,8 +237,13 @@ class Lookup implements AutoCloseable, Serializable
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public Bean<T> getBean()
         {
+            if (bean == null && context instanceof CreationalContextImpl<?> restored)
+            {
+                return (Bean<T>) restored.getBean();
+            }
             return bean;
         }
 
@@ -250,6 +254,10 @@ class Lookup implements AutoCloseable, Serializable
             if (destroyed)
             {
                 throw new IllegalStateException("Handle was destroyed");
+            }
+            if (context == null && selection == null)
+            {
+                throw new IllegalStateException("The producing Instance is no longer available");
             }
             if (bean instanceof InjectionPointBean)
             {
@@ -284,14 +292,16 @@ class Lookup implements AutoCloseable, Serializable
         {
             if (!destroyed && value != null)
             {
-                if (bean.getScope() != Dependent.class)
+                // The selection and bean metadata are transient. The owner still tracks
+                // a passivated dependent together with its creational context.
+                if (dependents.remove(this))
+                {
+                    release();
+                }
+                else if (selection != null)
                 {
                     destroyed = true;
                     selection.destroy(value);
-                }
-                else if (dependents.remove(this))
-                {
-                    release();
                 }
             }
         }
