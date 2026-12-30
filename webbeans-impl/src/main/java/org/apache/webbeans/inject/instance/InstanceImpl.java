@@ -28,16 +28,19 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Member;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.context.spi.Context;
 import jakarta.enterprise.inject.Any;
@@ -83,7 +86,21 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 
     private WebBeansContext webBeansContext;
 
-    private Map<Object, CreationalContextImpl<?>> creationalContexts;
+    // A selection and its ancestors can destroy the same dependent. Keep one entry per acquisition,
+    // even when different producers return the same object.
+    private transient InstanceImpl<?> parent;
+    private transient Map<Object, List<Acquisition>> dependents;
+
+    private record Acquisition(InstanceImpl<?> owner, CreationalContextImpl<?> context, InstanceImpl<?>.HandleImpl<?> handle)
+    {
+        void invalidateHandle()
+        {
+            if (handle != null)
+            {
+                handle.destroyed = true;
+            }
+        }
+    }
 
     private boolean strictValidation;
 
@@ -97,6 +114,14 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
      */
     public InstanceImpl(Type injectionClazz, InjectionPoint injectionPoint, WebBeansContext webBeansContext, Annotation... qualifiers)
     {
+        this(null, injectionClazz, injectionPoint, webBeansContext, qualifiers);
+    }
+
+    private InstanceImpl(InstanceImpl<?> parent, Type injectionClazz, InjectionPoint injectionPoint,
+                         WebBeansContext webBeansContext, Annotation... qualifiers)
+    {
+        this.parent = parent;
+        dependents = parent == null ? new IdentityHashMap<>(1) : parent.dependents;
         this.injectionClazz = injectionClazz;
         this.injectionPoint = injectionPoint;
 
@@ -139,7 +164,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 
         Bean<?> bean = getBean();
 
-        return create(bean);
+        return create(bean, null);
     }
 
     private Bean<?> getBean()
@@ -216,7 +241,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         final Annotation[] newQualifiersArray = qualifiers.length == 0?
                 qualifierAnnotations.toArray(new Annotation[0]) :
                 concatenateQualifiers(qualifiers);
-        return new InstanceImpl<>(
+        return new InstanceImpl<>(this,
             injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
             webBeansContext, newQualifiersArray);
     }
@@ -243,7 +268,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             : qualifierAnnotations.toArray(new Annotation[0]);
         final InjectionPoint nextInjectionPoint = injectionPoint == null ? null
             : new InstanceInjectionPoint(injectionPoint, effectiveQualifiers, instanceTypeOverrideForSelectClass(injectionPoint, sub));
-        return new InstanceImpl<>(sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
+        return new InstanceImpl<>(this, sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
     }
 
     /**
@@ -294,7 +319,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             @Override
             public T next()
             {
-                return create(beans.next());
+                return create(beans.next(), null);
             }
         };
     }
@@ -337,20 +362,60 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         }
         else
         {
-            if (creationalContexts != null)
+            destroyDependent(instance, null);
+        }
+    }
+
+    private boolean owns(InstanceImpl<?> selection)
+    {
+        for (; selection != null; selection = selection.parent)
+        {
+            if (selection == this)
             {
-                CreationalContextImpl<?> creationalContext = creationalContexts.remove(instance);
-                if (creationalContext == null)
-                {
-                    throw new IllegalArgumentException("instance " + instance + " not produced with this Instance<?>");
-                }
-                creationalContext.destroyDependent(instance);
+                return true;
             }
+        }
+        return false;
+    }
+
+    private void destroyDependent(Object instance, Handle<?> handle)
+    {
+        Acquisition selected = null;
+        synchronized (dependents)
+        {
+            List<Acquisition> entries = dependents.get(instance);
+            if (entries != null)
+            {
+                for (Iterator<Acquisition> it = entries.iterator(); it.hasNext();)
+                {
+                    Acquisition entry = it.next();
+                    if (handle == null ? owns(entry.owner()) : handle == entry.handle())
+                    {
+                        selected = entry;
+                        it.remove();
+                        entry.invalidateHandle();
+                        break;
+                    }
+                }
+                if (entries.isEmpty())
+                {
+                    dependents.remove(instance);
+                }
+            }
+            if (selected == null && handle == null && !dependents.isEmpty())
+            {
+                throw new IllegalArgumentException("Object was not produced by this Instance or its selections");
+            }
+        }
+        // Destruction may invoke user code which performs further lookups.
+        if (selected != null)
+        {
+            selected.context().destroyDependent(instance);
         }
     }
 
     @SuppressWarnings("unchecked")
-    private T create(Bean<?> bean)
+    private T create(Bean<?> bean, HandleImpl<?> handle)
     {
         BeanManagerImpl beanManager = webBeansContext.getBeanManagerImpl();
         CreationalContextImpl<?> creationalContext = beanManager.createCreationalContext(bean);
@@ -359,11 +424,14 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         try
         {
             T reference = (T) beanManager.getReference(bean, injectionClazz, creationalContext);
-            if (creationalContexts == null)
+            if (reference != null && bean.getScope() == Dependent.class)
             {
-                creationalContexts = new IdentityHashMap<>();
+                synchronized (dependents)
+                {
+                    dependents.computeIfAbsent(reference, key -> new ArrayList<>(1))
+                            .add(new Acquisition(this, creationalContext, handle));
+                }
             }
-            creationalContexts.put(reference, creationalContext);
             return reference;
         }
         finally
@@ -385,6 +453,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException
     {
         webBeansContext = WebBeansContext.currentInstance();
+        dependents = new IdentityHashMap<>(1);
         ObjectInputStream inputStream = new OwbCustomObjectInputStream(in, WebBeansUtil.getCurrentClassLoader());
         injectionClazz = (Type)inputStream.readObject();
         qualifierAnnotations = (Set<Annotation>)inputStream.readObject();
@@ -418,13 +487,25 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 
     public void release()
     {
-        if (creationalContexts != null)
+        List<Acquisition> released = new ArrayList<>();
+        synchronized (dependents)
         {
-            for (CreationalContextImpl<?> creationalContext : creationalContexts.values())
+            for (List<Acquisition> entries : dependents.values())
             {
-                creationalContext.release();
+                entries.removeIf(entry ->
+                {
+                    if (owns(entry.owner()))
+                    {
+                        entry.invalidateHandle();
+                        released.add(entry);
+                        return true;
+                    }
+                    return false;
+                });
             }
+            dependents.values().removeIf(List::isEmpty);
         }
+        released.forEach(entry -> entry.context().release());
     }
 
     private static class InstanceInjectionPoint implements InjectionPoint, Serializable
@@ -514,7 +595,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     public class HandleImpl<X> implements Instance.Handle<X>
     {
         private final Bean<X> bean;
-        private boolean destroyed = false;
+        private volatile boolean destroyed = false;
         private X contextualReference = null;
 
         public HandleImpl(Bean<?> bean)
@@ -531,7 +612,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             }
             if (contextualReference == null)
             {
-                contextualReference = (X) create(bean);
+                contextualReference = (X) create(bean, this);
             }
 
             return contextualReference;
@@ -548,7 +629,14 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         {
             if (!destroyed && contextualReference != null)
             {
-                InstanceImpl.this.destroy((T) contextualReference);
+                if (bean.getScope() == Dependent.class)
+                {
+                    destroyDependent(contextualReference, this);
+                }
+                else if (contextualReference instanceof OwbNormalScopeProxy)
+                {
+                    InstanceImpl.this.destroy((T) contextualReference);
+                }
                 destroyed = true;
             }
         }
