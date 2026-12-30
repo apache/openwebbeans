@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -537,7 +538,7 @@ public class OpenWebBeansConfiguration
         allValues.addAll(splitValues(value));
 
         // search for the key in the environment
-        String envKeyName = keyName.toUpperCase().replace(".", "_");
+        String envKeyName = keyName.toUpperCase(Locale.ROOT).replace(".", "_");
         value = System.getenv(envKeyName);
         allValues.addAll(splitValues(value));
 
