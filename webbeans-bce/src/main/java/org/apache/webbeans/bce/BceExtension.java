@@ -25,7 +25,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -57,6 +56,7 @@ import org.apache.webbeans.bce.registration.BeanInfoImpl;
 import org.apache.webbeans.bce.registration.InvokerFactoryImpl;
 import org.apache.webbeans.bce.registration.ObserverInfoImpl;
 import org.apache.webbeans.bce.synthetic.SyntheticComponentsImpl;
+import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.portable.events.ExtensionLoader.ExtensionArchiveProvider;
 import org.apache.webbeans.util.WebBeansUtil;
 
@@ -115,7 +115,7 @@ public class BceExtension implements Extension, ExtensionArchiveProvider
     void discover(@Observes BeforeBeanDiscovery event, BeanManager manager)
     {
         ClassLoader loader = WebBeansUtil.getCurrentClassLoader();
-        ServiceLoader.load(BuildCompatibleExtension.class, loader).stream()
+        WebBeansContext.currentInstance().getLoaderService().providers(BuildCompatibleExtension.class, loader)
                 .filter(provider -> !shouldSkip(provider.type(), manager))
                 .forEach(provider -> ExtensionMethod.collect(provider.get(), phases));
         phases.values().forEach(methods -> methods.sort(Comparator.comparingInt(ExtensionMethod::priority)));

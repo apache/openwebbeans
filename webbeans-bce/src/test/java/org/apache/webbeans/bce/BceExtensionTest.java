@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -34,12 +35,17 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.StreamHandler;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
+import jakarta.enterprise.inject.build.compatible.spi.SkipIfPortableExtensionPresent;
+import jakarta.enterprise.inject.se.SeContainerInitializer;
 
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
+import org.apache.webbeans.service.DefaultLoaderService;
+import org.apache.webbeans.spi.LoaderService;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -78,6 +84,44 @@ public class BceExtensionTest
         {
             logger.removeHandler(handler);
         }
+    }
+
+    @Test
+    public void customLoaderCanSupplyProvidersWithoutInstantiatingSkippedExtensions()
+    {
+        List<Class<?>> inspected = new ArrayList<>();
+        LoaderService loader = new DefaultLoaderService()
+        {
+            @Override
+            public <T> Stream<ServiceLoader.Provider<T>> providers(Class<T> serviceType, ClassLoader classLoader)
+            {
+                return Stream.of(new ServiceLoader.Provider<T>()
+                {
+                    @Override
+                    public Class<? extends T> type()
+                    {
+                        inspected.add(serviceType);
+                        return Skipped.class.asSubclass(serviceType);
+                    }
+
+                    @Override
+                    public T get()
+                    {
+                        throw new AssertionError("Skipped extension was instantiated");
+                    }
+                });
+            }
+        };
+        try (var container = SeContainerInitializer.newInstance().disableDiscovery()
+                .addProperty(LoaderService.class.getName(), loader).initialize())
+        {
+            assertEquals(List.of(BuildCompatibleExtension.class), inspected);
+        }
+    }
+
+    @SkipIfPortableExtensionPresent(BceExtension.class)
+    public static class Skipped implements BuildCompatibleExtension
+    {
     }
 
     @Test
