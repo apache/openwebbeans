@@ -81,7 +81,7 @@ public class ProducerMethodProducer<T, P> extends BaseProducerProducer<T, P>
 
             if (!Modifier.isStatic(producerMethod.getModifiers()))
             {
-                parentInstance = (P)webBeansContext.getBeanManagerImpl().getReference(owner, owner.getBeanClass(), parentCreationalContext);
+                parentInstance = getParentInstance(parentCreationalContext);
             }
             
             m = new InjectableMethod<>(producerMethod, parentInstance, this, (CreationalContextImpl<T>) creationalContext);
