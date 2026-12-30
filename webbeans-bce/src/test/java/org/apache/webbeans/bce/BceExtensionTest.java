@@ -108,6 +108,15 @@ public class BceExtensionTest
             extensions.loadExtensionServices(loader);
             assertEquals(Set.of(), extensions.getExtensionJars());
 
+            Properties ignored = new Properties();
+            ignored.putAll(properties);
+            ignored.setProperty(OpenWebBeansConfiguration.IGNORED_EXTENSIONS, BceExtension.class.getName());
+            WebBeansContext other = new WebBeansContext(Map.of(), ignored);
+            other.getBeanArchiveService().getRegisteredBeanArchives().addAll(archives);
+            other.getExtensionLoader().addExtensions(List.of(new BceExtension()));
+            other.getExtensionLoader().loadExtensionServices(loader);
+            assertEquals(Set.of(), other.getExtensionLoader().getExtensionJars());
+
             extensions.addExtensions(List.of(new BceExtension()));
             extensions.loadExtensionServices(loader);
             assertEquals(Set.of(directory, library), extensions.getExtensionJars());

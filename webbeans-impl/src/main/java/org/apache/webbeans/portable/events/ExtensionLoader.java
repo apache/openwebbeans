@@ -20,11 +20,8 @@ package org.apache.webbeans.portable.events;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.annotation.ElementType;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
-import java.lang.annotation.Target;
 import java.net.URL;
+import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,7 +46,6 @@ import org.apache.webbeans.exception.WebBeansException;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.util.ExceptionUtil;
 import org.apache.webbeans.util.WebBeansUtil;
-import org.apache.webbeans.xml.DefaultBeanArchiveService;
 import org.apache.xbean.finder.archive.FileArchive;
 
 /**
@@ -61,12 +57,10 @@ import org.apache.xbean.finder.archive.FileArchive;
  */
 public class ExtensionLoader
 {
-    /** A portable extension may load extensions registered under another service type. */
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.TYPE)
-    public @interface AdditionalService
+    /** Extensions that discover additional provider archives can exclude them from implicit scanning. */
+    public interface ExtensionArchiveProvider
     {
-        Class<?> value();
+        Collection<URL> extensionArchives(ClassLoader loader, Set<URL> registeredArchives);
     }
 
     /**Map of extensions*/
@@ -120,12 +114,10 @@ public class ExtensionLoader
                     extensionJars.add(jar);
                 }
 
-                AdditionalService service = extension.getAnnotation(AdditionalService.class);
-                if (service != null)
+                if (extensions.get(extension) instanceof ExtensionArchiveProvider provider)
                 {
-                    String resource = "META-INF/services/" + service.value().getName();
-                    Set<URL> archives = webBeansContext.getBeanArchiveService().getRegisteredBeanArchives();
-                    extensionJars.addAll(DefaultBeanArchiveService.implicitServiceArchives(classLoader, resource, archives));
+                    extensionJars.addAll(provider.extensionArchives(classLoader,
+                            webBeansContext.getBeanArchiveService().getRegisteredBeanArchives()));
                 }
             }
         }

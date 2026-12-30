@@ -19,12 +19,15 @@
 package org.apache.webbeans.bce;
 
 import java.lang.annotation.Annotation;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.event.Observes;
@@ -54,17 +57,55 @@ import org.apache.webbeans.bce.registration.BeanInfoImpl;
 import org.apache.webbeans.bce.registration.InvokerFactoryImpl;
 import org.apache.webbeans.bce.registration.ObserverInfoImpl;
 import org.apache.webbeans.bce.synthetic.SyntheticComponentsImpl;
-import org.apache.webbeans.portable.events.ExtensionLoader;
+import org.apache.webbeans.portable.events.ExtensionLoader.ExtensionArchiveProvider;
 import org.apache.webbeans.util.WebBeansUtil;
 
 /** Bridges the five build compatible extension phases to the CDI Full lifecycle. */
-@ExtensionLoader.AdditionalService(BuildCompatibleExtension.class)
-public class BceExtension implements Extension
+public class BceExtension implements Extension, ExtensionArchiveProvider
 {
     private final Map<Class<? extends Annotation>, List<ExtensionMethod>> phases = new HashMap<>();
     private final List<Class<? extends AlterableContext>> contexts = new ArrayList<>();
     private final ExtensionMessages messages = new ExtensionMessages();
     private final InvokerFactoryImpl invokers = new InvokerFactoryImpl();
+
+    @Override
+    public List<URL> extensionArchives(ClassLoader loader, Set<URL> registeredArchives)
+    {
+        String service = "META-INF/services/" + BuildCompatibleExtension.class.getName();
+        Set<String> roots = loader.resources(service).map(BceExtension::archivePath)
+                .filter(path -> path.endsWith(service))
+                .map(path -> archiveRoot(path.substring(0, path.length() - service.length())))
+                .collect(Collectors.toSet());
+        if (roots.isEmpty())
+        {
+            return List.of();
+        }
+
+        // Descriptor-backed archives are registered by beans.xml URL, except for merged WAR classes.
+        boolean webDescriptor = registeredArchives.stream().anyMatch(url -> url.toExternalForm().endsWith("WEB-INF/beans.xml"));
+        return registeredArchives.stream().filter(url -> roots.contains(archiveRoot(archivePath(url))))
+                .filter(url -> !webDescriptor || !isWebClasses(url.toExternalForm())).toList();
+    }
+
+    private static String archivePath(URL url)
+    {
+        return "jar".equals(url.getProtocol()) ? url.getFile() : url.toExternalForm();
+    }
+
+    private static String archiveRoot(String path)
+    {
+        int end = path.length();
+        while (end > 0 && "/!\\".indexOf(path.charAt(end - 1)) >= 0)
+        {
+            end--;
+        }
+        return path.substring(0, end);
+    }
+
+    private static boolean isWebClasses(String location)
+    {
+        return location.contains("WEB-INF/classes/") || location.contains("target/classes/");
+    }
 
     private List<ExtensionMethod> methods(Class<? extends Annotation> phase)
     {
