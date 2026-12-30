@@ -30,11 +30,15 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.inject.Any;
+import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.TransientReference;
+import jakarta.enterprise.inject.literal.NamedLiteral;
 import jakarta.inject.Inject;
+import jakarta.inject.Named;
 import jakarta.inject.Qualifier;
+import jakarta.inject.Singleton;
 
 import org.apache.webbeans.test.AbstractUnitTest;
 import org.junit.Assert;
@@ -44,6 +48,115 @@ import org.junit.Test;
  * Test how the destroyal of {@code Instance<T>} works.
  */
 public class InstanceDestroyalTest extends AbstractUnitTest {
+
+    @Test
+    public void parentDestroysSelectedDependentOnce() {
+        startContainer(Resource.class);
+        Instance<Object> parent = getBeanManager().createInstance();
+        Instance<Resource> selected = parent.select(Resource.class).select();
+        Resource resource = selected.get();
+        parent.destroy(resource);
+        Assert.assertEquals(1, resource.closed);
+
+        try (Instance.Handle<Resource> handle = selected.getHandle()) {
+            resource = handle.get();
+            parent.destroy(resource);
+            Assert.assertThrows(IllegalStateException.class, handle::get);
+        }
+        Assert.assertEquals(1, resource.closed);
+    }
+
+    @Test
+    public void injectedInstanceReleasesRemainingSelections() {
+        startContainer(Owner.class, Resource.class, Shared.class);
+        Instance<Owner> owners = getBeanManager().createInstance().select(Owner.class);
+        Owner owner = owners.get();
+        Instance<Resource> child = owner.lookup.select(Resource.class);
+        Resource first = child.get();
+        Resource second = child.iterator().next();
+        Resource third = child.select().get();
+        child.destroy(first);
+        owner.lookup.destroy(second);
+        Assert.assertEquals(1, first.closed);
+        Assert.assertEquals(1, second.closed);
+        Assert.assertEquals(0, third.closed);
+        owners.destroy(owner);
+        Assert.assertEquals(1, first.closed);
+        Assert.assertEquals(1, second.closed);
+        Assert.assertEquals(1, third.closed);
+    }
+
+    @Test
+    public void siblingSelectionsKeepSeparateDisposersForTheSameObject() {
+        startContainer(Producers.class);
+        Instance<Object> parent = getBeanManager().createInstance();
+        Instance<Resource> first = parent.select(Resource.class, NamedLiteral.of("first"));
+        Instance<Resource> second = parent.select(Resource.class, NamedLiteral.of("second"));
+        Resource resource = first.get();
+        Assert.assertSame(resource, second.get());
+        second.destroy(resource);
+        Assert.assertEquals(2, resource.closed);
+        parent.destroy(resource);
+        Assert.assertEquals(3, resource.closed);
+    }
+
+    @Singleton
+    public static class Producers {
+        private final Resource shared = new Resource();
+
+        @Produces @Named("first")
+        Resource first() {
+            return shared;
+        }
+
+        @Produces @Named("second")
+        Resource second() {
+            return shared;
+        }
+
+        void disposeFirst(@Disposes @Named("first") Resource resource) {
+            resource.closed++;
+        }
+
+        void disposeSecond(@Disposes @Named("second") Resource resource) {
+            resource.closed += 2;
+        }
+    }
+
+    @Test
+    public void singletonOwnsItsDependents() {
+        startContainer(Owner.class, Resource.class, Shared.class);
+        Instance<Owner> owners = getBeanManager().createInstance().select(Owner.class);
+        Owner owner = owners.get();
+        Shared shared = owner.direct.get();
+        Assert.assertSame(shared, owner.lookup.select(Shared.class).get());
+        owners.destroy(owner);
+        Assert.assertSame(shared, getInstance(Shared.class));
+        Assert.assertEquals(0, shared.resource.closed);
+        shutDownContainer();
+        Assert.assertEquals(1, shared.resource.closed);
+    }
+
+    @Dependent
+    public static class Owner {
+        @Inject Instance<Object> lookup;
+        @Inject Instance<Shared> direct;
+    }
+
+    @Singleton
+    public static class Shared {
+        @Inject Resource resource;
+    }
+
+    @Dependent
+    public static class Resource {
+        private int closed;
+
+        @PreDestroy
+        void close() {
+            closed++;
+        }
+    }
 
     @Test
     public void testDependentDestroy() {
