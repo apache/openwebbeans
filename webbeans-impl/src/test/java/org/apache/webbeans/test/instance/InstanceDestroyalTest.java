@@ -16,10 +16,15 @@
  */
 package org.apache.webbeans.test.instance;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -29,12 +34,15 @@ import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.RequestScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.TransientReference;
 import jakarta.enterprise.inject.literal.NamedLiteral;
+import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
+import jakarta.enterprise.inject.spi.Extension;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.inject.Qualifier;
@@ -56,22 +64,27 @@ public class InstanceDestroyalTest extends AbstractUnitTest {
         Instance<Resource> selected = parent.select(Resource.class).select();
         Resource resource = selected.get();
         parent.destroy(resource);
+        selected.destroy(resource);
         Assert.assertEquals(1, resource.closed);
 
         try (Instance.Handle<Resource> handle = selected.getHandle()) {
             resource = handle.get();
             parent.destroy(resource);
-            Assert.assertThrows(IllegalStateException.class, handle::get);
         }
+        Assert.assertEquals(1, resource.closed);
+
+        resource = parent.select(Resource.class).get();
+        parent.select(Resource.class).destroy(resource);
         Assert.assertEquals(1, resource.closed);
     }
 
     @Test
-    public void injectedInstanceReleasesRemainingSelections() {
+    public void injectedInstanceReleasesRemainingDependents() {
         startContainer(Owner.class, Resource.class, Shared.class);
         Instance<Owner> owners = getBeanManager().createInstance().select(Owner.class);
         Owner owner = owners.get();
         Instance<Resource> child = owner.lookup.select(Resource.class);
+        Resource direct = owner.resources.get();
         Resource first = child.get();
         Resource second = child.iterator().next();
         Resource third = child.select().get();
@@ -81,9 +94,228 @@ public class InstanceDestroyalTest extends AbstractUnitTest {
         Assert.assertEquals(1, second.closed);
         Assert.assertEquals(0, third.closed);
         owners.destroy(owner);
+        Assert.assertEquals(1, direct.closed);
         Assert.assertEquals(1, first.closed);
         Assert.assertEquals(1, second.closed);
         Assert.assertEquals(1, third.closed);
+    }
+
+    @Test
+    public void failingDestructionDoesNotAffectOtherDependents() {
+        addExtension(new Extension() {
+            void register(@Observes AfterBeanDiscovery event) {
+                event.<Product>addBean()
+                    .beanClass(Product.class)
+                    .types(Product.class)
+                    .scope(Dependent.class)
+                    .createWith(context -> new Product(null))
+                    .destroyWith((product, context) -> {
+                        throw new IllegalStateException("expected");
+                    });
+            }
+        });
+        startContainer(Owner.class, Resource.class, Shared.class);
+        Instance<Owner> owners = getBeanManager().createInstance().select(Owner.class);
+        Owner owner = owners.get();
+        List<Resource> resources = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            resources.add(owner.lookup.select(Resource.class).get());
+            owner.lookup.select(Product.class).get();
+        }
+        resources.add(owner.resources.get());
+        owners.destroy(owner);
+        resources.forEach(resource -> Assert.assertEquals(1, resource.closed));
+    }
+
+    @Test
+    public void sharedProductIsDisposedOnceWithAllProducerParameters() {
+        startContainer(SharedProductFactory.class, Owner.class, Resource.class, Shared.class);
+        SharedProductFactory.parameters.clear();
+        Instance<Owner> owners = getBeanManager().createInstance().select(Owner.class);
+        Owner owner = owners.get();
+        Product product = owner.lookup.select(Product.class).get();
+        Assert.assertSame(product, owner.lookup.select(Product.class).get());
+        owners.destroy(owner);
+        Assert.assertEquals(1, product.disposed);
+        Assert.assertEquals(2, SharedProductFactory.parameters.size());
+        SharedProductFactory.parameters.forEach(resource -> Assert.assertEquals(1, resource.closed));
+    }
+
+    @Test
+    public void destroyIgnoresInstancesOwnedByOthers() {
+        startContainer(Resource.class, Shared.class);
+        Instance<Object> parent = getBeanManager().createInstance();
+        Shared shared = parent.select(Shared.class).get();
+        Resource resource = parent.select(Resource.class).get();
+        parent.destroy(shared);
+        parent.destroy(new Resource());
+        Assert.assertEquals(0, shared.resource.closed);
+        Assert.assertEquals(0, resource.closed);
+        parent.destroy(resource);
+        Assert.assertEquals(1, resource.closed);
+    }
+
+    @Test
+    public void singletonProducerOwnerKeepsItsDependents() {
+        startContainer(SingletonFactory.class, Resource.class);
+        Instance<Product> products = getBeanManager().createInstance().select(Product.class);
+        Product product = products.get();
+        Assert.assertEquals(0, product.resource.closed);
+        products.destroy(product);
+        Assert.assertEquals(1, product.disposed);
+        Assert.assertEquals(0, product.resource.closed);
+        shutDownContainer();
+        Assert.assertEquals(1, product.resource.closed);
+    }
+
+    @Test
+    public void singletonDisposerOwnerKeepsItsDependents() {
+        startContainer(StaticProducerFactory.class, Resource.class);
+        Instance<Product> products = getBeanManager().createInstance().select(Product.class);
+        products.destroy(products.get());
+        Assert.assertEquals(0, getInstance(StaticProducerFactory.class).resource.closed);
+    }
+
+    @Test
+    public void dependentParametersOfNullProducerAreReleased() {
+        startContainer(NullFactory.class, NullOwner.class, Resource.class);
+        NullFactory.parameter = null;
+        Instance<NullOwner> owners = getBeanManager().createInstance().select(NullOwner.class);
+        NullOwner owner = owners.get();
+        Assert.assertNull(owner.products.get());
+        Assert.assertEquals(0, NullFactory.parameter.closed);
+        owners.destroy(owner);
+        Assert.assertEquals(1, NullFactory.parameter.closed);
+    }
+
+    @Test
+    public void handleDestroysNormalScopedInstance() {
+        startContainer(RequestResource.class);
+        RequestResource.closed = 0;
+        try (Instance.Handle<RequestResource> handle =
+                     getBeanManager().createInstance().select(RequestResource.class).getHandle()) {
+            handle.get().ping();
+        }
+        Assert.assertEquals(1, RequestResource.closed);
+    }
+
+    @Test
+    public void deserializedInstanceTracksDependents() throws Exception {
+        startContainer(Resource.class);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+            out.writeObject(getBeanManager().createInstance());
+        }
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            Instance<Object> instance = (Instance<Object>) in.readObject();
+            Resource resource = instance.select(Resource.class).get();
+            instance.destroy(resource);
+            Assert.assertEquals(1, resource.closed);
+        }
+    }
+
+    public static class Product {
+        private final Resource resource;
+        private int disposed;
+
+        Product(Resource resource) {
+            this.resource = resource;
+        }
+    }
+
+    @Singleton
+    public static class SharedProductFactory {
+        private static final List<Resource> parameters = new ArrayList<>();
+        private final Product product = new Product(null);
+
+        @Produces
+        Product produce(Resource parameter) {
+            parameters.add(parameter);
+            return product;
+        }
+
+        void dispose(@Disposes Product product) {
+            product.disposed++;
+        }
+    }
+
+    @Singleton
+    public static class SingletonFactory {
+        @Inject Resource resource;
+
+        @Produces
+        Product produce() {
+            return new Product(resource);
+        }
+
+        void dispose(@Disposes Product product) {
+            product.disposed++;
+        }
+    }
+
+    @Singleton
+    public static class StaticProducerFactory {
+        @Inject Resource resource;
+
+        @Produces
+        static Product produce() {
+            return new Product(null);
+        }
+
+        void dispose(@Disposes Product product) {
+            product.disposed++;
+        }
+    }
+
+    @Dependent
+    public static class NullFactory {
+        private static Resource parameter;
+
+        @Produces @Named("null")
+        Product produce(Resource resource) {
+            parameter = resource;
+            return null;
+        }
+    }
+
+    @Dependent
+    public static class NullOwner {
+        @Inject @Named("null") Instance<Product> products;
+    }
+
+    @RequestScoped
+    public static class RequestResource {
+        private static int closed;
+
+        void ping() {
+        }
+
+        @PreDestroy
+        void close() {
+            closed++;
+        }
+    }
+
+    @Test
+    public void customBeanReleasingItsContextGetsDestroyedOnce() {
+        AtomicInteger destroyed = new AtomicInteger();
+        addExtension(new Extension() {
+            void register(@Observes AfterBeanDiscovery event) {
+                event.<Product>addBean()
+                    .beanClass(Product.class)
+                    .types(Product.class)
+                    .scope(Dependent.class)
+                    .createWith(context -> new Product(null))
+                    .destroyWith((product, context) -> {
+                        destroyed.incrementAndGet();
+                        context.release();
+                    });
+            }
+        });
+        startContainer(Resource.class);
+        Instance<Object> parent = getBeanManager().createInstance();
+        parent.destroy(parent.select(Product.class).get());
+        Assert.assertEquals(1, destroyed.get());
     }
 
     @Test
@@ -141,6 +373,7 @@ public class InstanceDestroyalTest extends AbstractUnitTest {
     public static class Owner {
         @Inject Instance<Object> lookup;
         @Inject Instance<Shared> direct;
+        @Inject Instance<Resource> resources;
     }
 
     @Singleton

@@ -257,6 +257,41 @@ public class CreationalContextImpl<T> implements CreationalContext<T>, Serializa
         }
     }
 
+    /**
+     * Hands over the responsibility for destroying the given instance to the caller.
+     * The other dependent objects are still managed by this CreationalContext.
+     *
+     * @return the contextual of the instance or {@code null} if it is not a dependent of this CreationalContext
+     */
+    @SuppressWarnings("unchecked")
+    public <X> Contextual<X> removeDependent(X instance)
+    {
+        synchronized (this)
+        {
+            if (dependentObjects != null)
+            {
+                for (Iterator<DependentCreationalContext<?>> i = dependentObjects.iterator(); i.hasNext();)
+                {
+                    DependentCreationalContext<?> dependentContext = i.next();
+                    if (dependentContext.getInstance() == instance)
+                    {
+                        i.remove();
+                        return (Contextual<X>) dependentContext.getContextual();
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    public boolean hasDependents()
+    {
+        synchronized (this)
+        {
+            return dependentObjects != null && !dependentObjects.isEmpty();
+        }
+    }
+
     @SuppressWarnings("unchecked")
     public void removeAllDependents()
     {
@@ -283,7 +318,7 @@ public class CreationalContextImpl<T> implements CreationalContext<T>, Serializa
                     maxRemoval--;
                 }
                     
-                if (maxRemoval == 0)
+                if (!dependentObjects.isEmpty())
                 {
                     throw new WebBeansException("infinite loop detected while destroying bean " + bean);
                 }
