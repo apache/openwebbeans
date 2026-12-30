@@ -52,7 +52,6 @@ import jakarta.enterprise.lang.model.types.Type;
 import org.apache.webbeans.bce.model.ClassInfoImpl;
 import org.apache.webbeans.bce.model.ModelAnnotation;
 import org.apache.webbeans.bce.model.ModelTypes;
-import org.apache.webbeans.config.WebBeansContext;
 
 public final class SyntheticComponentsImpl implements SyntheticComponents
 {
@@ -100,10 +99,6 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
 
     public static void registerLookup(BeforeBeanDiscovery event)
     {
-        // Invokers can obtain a BeanManager and destroy selected dependents through the parent lookup.
-        WebBeansContext context = WebBeansContext.currentInstance();
-        context.getBeanManagerImpl().setInstanceFactory(() -> new Lookup().open(context, null));
-
         // A managed lookup ties dependent objects obtained by a creator to the synthetic bean's lifetime.
         event.addAnnotatedType(Lookup.class, Lookup.class.getName()).add(Dependent.Literal.INSTANCE);
     }

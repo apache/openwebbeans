@@ -37,7 +37,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.function.Supplier;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -155,7 +154,6 @@ public class BeanManagerImpl implements BeanManager, Referenceable
 
     /**Injection resolver instance*/
     private InjectionResolver injectionResolver;
-    private Supplier<Instance<Object>> instanceFactory;
 
     /**
      * This list contains additional qualifiers which got set via the
@@ -352,12 +350,7 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public Instance<Object> createInstance()
     {
-        return instanceFactory == null ? OwbCDI.current().select(DefaultLiteral.INSTANCE) : instanceFactory.get();
-    }
-
-    public void setInstanceFactory(Supplier<Instance<Object>> factory)
-    {
-        instanceFactory = factory;
+        return OwbCDI.current().select(DefaultLiteral.INSTANCE);
     }
 
     /**
@@ -1621,7 +1614,6 @@ public class BeanManagerImpl implements BeanManager, Referenceable
 
     public void clear()
     {
-        instanceFactory = null;
         additionalAnnotatedTypes.clear();
         additionalQualifiers.clear();
         additionalScopes.clear();
