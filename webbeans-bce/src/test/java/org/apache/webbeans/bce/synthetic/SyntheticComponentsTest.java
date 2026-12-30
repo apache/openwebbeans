@@ -60,6 +60,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -160,6 +161,8 @@ public class SyntheticComponentsTest
             Product product = lookup.select(Product.class).get();
             assertFalse(product.resource.destroyed);
             shared = product.resource.shared;
+            assertSame(shared, lookup.select(new TypeLiteral<Source<String>>() { }).get());
+            assertTrue(lookup.select(new TypeLiteral<Source<Integer>>() { }).isUnsatisfied());
             assertNull(shared.injectionPoint);
             container.getBeanManager().getEvent().fire(shared);
             assertEquals(1, shared.observerParameter.disposals);
