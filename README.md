@@ -64,7 +64,9 @@ mvn clean install
 
 To run CDI 4.1 build compatible extensions during startup, add the optional
 `openwebbeans-bce` JAR alongside the matching OpenWebBeans runtime.
-The core and Java SE modules do not pull it in.
+The core and Java SE modules do not pull it in. The binary distribution ships
+the JAR in `plugins/`. If you import the OWB SE or Web BOM, you can omit the
+version in this dependency.
 
 ```xml
 <dependency>

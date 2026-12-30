@@ -862,6 +862,12 @@
                 <scope>provided</scope>
             </dependency>
             
+            <dependency>
+                <groupId>org.apache.openwebbeans</groupId>
+                <artifactId>openwebbeans-bce</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
             <!--  this is used for TCK tests        -->
             <dependency>
                 <groupId>org.apache.openwebbeans</groupId>
