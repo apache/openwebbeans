@@ -18,11 +18,14 @@
  */
 package org.apache.webbeans.config;
 
+import java.io.Serializable;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
+import java.util.Arrays;
 
-public class OwbWildcardTypeImpl implements WildcardType
+public class OwbWildcardTypeImpl implements WildcardType, Serializable
 {
+    private static final long serialVersionUID = 1L;
 
     private Type[] upperBounds;
     private Type[] lowerBounds;
@@ -43,6 +46,27 @@ public class OwbWildcardTypeImpl implements WildcardType
     public Type[] getLowerBounds()
     {
         return lowerBounds.clone();
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return Arrays.hashCode(lowerBounds) ^ Arrays.hashCode(upperBounds);
+    }
+
+    @Override
+    public boolean equals(Object obj)
+    {
+        if (this == obj)
+        {
+            return true;
+        }
+        if (!(obj instanceof WildcardType))
+        {
+            return false;
+        }
+        WildcardType that = (WildcardType) obj;
+        return Arrays.equals(lowerBounds, that.getLowerBounds()) && Arrays.equals(upperBounds, that.getUpperBounds());
     }
 
     public String toString()

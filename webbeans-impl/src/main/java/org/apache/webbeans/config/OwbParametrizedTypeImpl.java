@@ -18,6 +18,7 @@
  */
 package org.apache.webbeans.config;
 
+import java.io.Serializable;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.Arrays;
@@ -27,8 +28,10 @@ import java.util.Arrays;
  * @version $Rev$ $Date$
  *
  */
-public class OwbParametrizedTypeImpl implements ParameterizedType
+public class OwbParametrizedTypeImpl implements ParameterizedType, Serializable
 {
+    private static final long serialVersionUID = 1L;
+
     /**Owner type*/
     private final Type owner;
     

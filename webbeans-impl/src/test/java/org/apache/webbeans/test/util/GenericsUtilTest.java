@@ -23,6 +23,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.NotSerializableException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedType;
 import java.lang.reflect.Field;
@@ -34,12 +35,17 @@ import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.webbeans.config.OwbParametrizedTypeImpl;
+import org.apache.webbeans.config.OwbTypeVariableImpl;
 import org.apache.webbeans.util.GenericsUtil;
 import org.junit.Assert;
 import org.junit.Test;
+
+import jakarta.enterprise.util.TypeLiteral;
 
 public class GenericsUtilTest {
     @Test
@@ -81,6 +87,82 @@ public class GenericsUtilTest {
 
         Set<Type> typeClosure = GenericsUtil.getTypeClosure(JustAPlainClass.class);
         assertEquals(2, typeClosure.size());
+    }
+
+    @Test
+    public void enumTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<Enum<TimeUnit>>()
+        {
+        }.getType());
+    }
+
+    @Test
+    public void ownerTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<GenericOuter<String>.GenericInner<Integer>>()
+        {
+        }.getType());
+    }
+
+    @Test
+    public void genericArrayTypeIsSerializable() throws Exception
+    {
+        assertSerializable(new TypeLiteral<List<Integer>[]>()
+        {
+        }.getType());
+    }
+
+    @Test
+    public void typeVariableOfClassIsSerializable() throws Exception
+    {
+        assertSerializable(TypeVariables.class.getDeclaredField("field").getGenericType());
+    }
+
+    @Test
+    public void typeVariableOfConstructorIsSerializable() throws Exception
+    {
+        assertSerializable(TypeVariables.class.getDeclaredConstructor(List.class).getGenericParameterTypes()[0]);
+    }
+
+    @Test
+    public void typeVariableOfMethodIsSerializable() throws Exception
+    {
+        assertSerializable(TypeVariables.class.getDeclaredMethod("overloaded", int.class).getGenericReturnType());
+        assertSerializable(TypeVariables.class.getDeclaredMethod("overloaded", String[].class).getGenericReturnType());
+    }
+
+    @Test
+    public void typeVariableWithRecursiveBoundIsSerializable() throws Exception
+    {
+        assertSerializable(TypeVariables.class.getDeclaredMethod("recursive").getGenericReturnType());
+    }
+
+    @Test
+    public void typeVariablesWithSameNameStayDistinct() throws Exception
+    {
+        Type classVariable = TypeVariables.class.getTypeParameters()[0];
+        Type methodVariable = TypeVariables.class.getDeclaredMethod("sameName").getTypeParameters()[0];
+
+        assertSerializable(classVariable);
+        assertSerializable(methodVariable);
+        Assert.assertNotEquals(serializeAndDeserialize(classVariable), serializeAndDeserialize(methodVariable));
+    }
+
+    @Test(expected = NotSerializableException.class)
+    public void typeVariableWithReplacedBoundsIsNotSerializable() throws Exception
+    {
+        serializeAndDeserialize(OwbTypeVariableImpl.createTypeVariable(TypeVariables.class.getTypeParameters()[0], Number.class));
+    }
+
+    private static void assertSerializable(Type type) throws Exception
+    {
+        assertEquals(type, serializeAndDeserialize(type));
+    }
+
+    private static Object serializeAndDeserialize(Type type) throws Exception
+    {
+        return Serializations.deserialize(Serializations.serialize(GenericsUtil.toSerializableType(type)));
     }
 
     @Test
@@ -301,5 +383,42 @@ public class GenericsUtilTest {
     public static class Bar
     {
         GenericFoo<Long> foo;
+    }
+
+    public static class GenericOuter<T>
+    {
+        public class GenericInner<V>
+        {
+        }
+    }
+
+    public static class TypeVariables<T>
+    {
+        List<T> field;
+
+        <C> TypeVariables(List<C> value)
+        {
+        }
+
+        <V> List<V> overloaded(int value)
+        {
+            return null;
+        }
+
+        <V> List<V> overloaded(String[] value)
+        {
+            return null;
+        }
+
+        <C extends Comparable<C>> List<C> recursive()
+        {
+            return null;
+        }
+
+        @SuppressWarnings("hiding")
+        <T> List<T> sameName()
+        {
+            return null;
+        }
     }
 }

@@ -718,7 +718,7 @@ public class InjectionResolver
     {
         if (injectionPointType instanceof TypeVariable || injectionPointType instanceof WildcardType || injectionPointType instanceof GenericArrayType)
         {
-            throw new WebBeansConfigurationException("Injection point cannot define Type Variable " + injectionPointType);
+            throw new WebBeansConfigurationException("Injection point type must be a Class or a ParameterizedType: " + injectionPointType);
         }
 
         if (!(injectionPointType instanceof Class) &&
