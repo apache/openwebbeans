@@ -19,10 +19,12 @@
 package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Inherited;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Parameter;
 import java.lang.reflect.RecordComponent;
@@ -34,10 +36,19 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.event.ObservesAsync;
+import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.spi.Annotated;
 import jakarta.enterprise.inject.spi.AnnotatedCallable;
+import jakarta.enterprise.inject.spi.AnnotatedConstructor;
 import jakarta.enterprise.inject.spi.AnnotatedField;
 import jakarta.enterprise.inject.spi.AnnotatedParameter;
 import jakarta.enterprise.inject.spi.AnnotatedType;
@@ -50,10 +61,28 @@ import jakarta.enterprise.lang.model.declarations.ParameterInfo;
 import jakarta.enterprise.lang.model.declarations.RecordComponentInfo;
 import jakarta.enterprise.lang.model.types.Type;
 import jakarta.enterprise.lang.model.types.TypeVariable;
+import jakarta.inject.Inject;
+import jakarta.interceptor.AroundInvoke;
+import jakarta.interceptor.AroundTimeout;
+
+import org.apache.webbeans.config.WebBeansContext;
 
 /** Reflection supplies the Java declarations, OWB supplies the effective declaration annotations. */
 public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassInfo
 {
+    /** Annotations which make the container call or intercept a method. */
+    private static final Set<Class<? extends Annotation>> ACTIVATING = Set.of(Inject.class, Produces.class, Disposes.class,
+            Observes.class, ObservesAsync.class, PostConstruct.class, PreDestroy.class, AroundInvoke.class, AroundTimeout.class);
+
+    /** Inherited scopes which the class overrides. They are part of the language model, but not of the bean. */
+    private final Set<Annotation> overriddenScopes = new HashSet<>();
+
+    /** OWB lets a constructor inherit annotations. They are part of the bean, but not of the language model. */
+    private final Map<AnnotatedElement, Set<Annotation>> constructorAnnotations = new HashMap<>();
+
+    /** All elements known to the container. It ignores the methods of superinterfaces. */
+    private final Set<AnnotatedElement> known = new HashSet<>();
+
     public ClassInfoImpl(Class<?> clazz)
     {
         this(clazz, Map.of());
@@ -71,6 +100,107 @@ public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassI
         type.getFields().forEach(f -> metadata.put(f.getJavaMember(), f.getAnnotations()));
         type.getMethods().forEach(this::index);
         type.getConstructors().forEach(this::index);
+        known.addAll(metadata.keySet());
+        type.getConstructors().forEach(this::hideInherited);
+        addOverriddenScopes(type.getAnnotations());
+    }
+
+    private void hideInherited(AnnotatedConstructor<?> constructor)
+    {
+        Constructor<?> member = constructor.getJavaMember();
+        Class<?> parent = element.getSuperclass();
+        if (member.getParameterCount() > 0 || parent == null)
+        {
+            return;
+        }
+        Set<Annotation> inherited = constructor.getAnnotations().stream()
+                .filter(a -> a.annotationType().isAnnotationPresent(Inherited.class) && !member.isAnnotationPresent(a.annotationType()))
+                .filter(a -> isInherited(a, parent)).collect(Collectors.toSet());
+        if (!inherited.isEmpty())
+        {
+            constructorAnnotations.put(member, inherited);
+            metadata.put(member, constructor.getAnnotations().stream().filter(a -> !inherited.contains(a)).toList());
+        }
+    }
+
+    private static boolean isInherited(Annotation annotation, Class<?> parent)
+    {
+        for (Class<?> type = parent; type != null; type = type.getSuperclass())
+        {
+            if (Arrays.stream(type.getDeclaredConstructors()).filter(c -> c.getParameterCount() == 0)
+                    .anyMatch(c -> annotation.equals(c.getAnnotation(annotation.annotationType()))))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void addOverriddenScopes(Set<Annotation> effective)
+    {
+        List<Annotation> scopes = Arrays.stream(element.getAnnotations()).filter(ClassInfoImpl::isScope).toList();
+        // If none of them is effective, a portable extension has changed the scope.
+        if (scopes.size() > 1 && scopes.stream().anyMatch(effective::contains))
+        {
+            scopes.stream().filter(a -> !effective.contains(a)).forEach(overriddenScopes::add);
+            Set<Annotation> annotations = new LinkedHashSet<>(effective);
+            annotations.addAll(overriddenScopes);
+            metadata.put(element, annotations);
+        }
+    }
+
+    private static boolean isScope(Annotation annotation)
+    {
+        return WebBeansContext.currentInstance().getBeanManagerImpl().isScope(annotation.annotationType());
+    }
+
+    /** The annotations for the container, or {@code null} if the language model does not know the element. */
+    Collection<Annotation> containerAnnotations(AnnotatedElement target)
+    {
+        Collection<Annotation> annotations = metadata.get(target);
+        if (annotations == null)
+        {
+            annotations = isInterfaceMember(target) ? List.of(target.getAnnotations()) : null;
+        }
+        if (annotations == null)
+        {
+            return null;
+        }
+
+        Set<Annotation> result = new LinkedHashSet<>(annotations);
+        if (target == element)
+        {
+            if (result.stream().anyMatch(a -> isScope(a) && !overriddenScopes.contains(a)))
+            {
+                result.removeAll(overriddenScopes);
+            }
+        }
+        else if (!known.contains(target) && isInterfaceMember(target))
+        {
+            // The container has ignored this method so far. Only annotations added by the extension can activate it.
+            Set<Annotation> declared = Set.of(target.getAnnotations());
+            result.removeIf(a -> declared.contains(a) && isActivating(a.annotationType()));
+        }
+        for (Annotation inherited : constructorAnnotations.getOrDefault(target, Set.of()))
+        {
+            if (result.stream().noneMatch(a -> a.annotationType() == inherited.annotationType()))
+            {
+                result.add(inherited);
+            }
+        }
+        return result;
+    }
+
+    private static boolean isInterfaceMember(AnnotatedElement target)
+    {
+        AnnotatedElement member = target instanceof Parameter parameter ? parameter.getDeclaringExecutable() : target;
+        return member instanceof Method method && method.getDeclaringClass().isInterface();
+    }
+
+    private static boolean isActivating(Class<? extends Annotation> type)
+    {
+        return ACTIVATING.contains(type)
+                || WebBeansContext.currentInstance().getAnnotationManager().isInterceptorBindingAnnotation(type);
     }
 
     private void index(AnnotatedCallable<?> callable)
@@ -84,7 +214,9 @@ public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassI
     public boolean matches(Collection<Class<? extends Annotation>> filter)
     {
         Set<Class<? extends Annotation>> used = new HashSet<>();
-        metadata.values().stream().flatMap(Collection::stream).forEach(a -> collectAnnotations(a.annotationType(), used));
+        // A change by an earlier callback leaves only the container of a repeated annotation.
+        metadata.values().stream().flatMap(Collection::stream).flatMap(a -> Stream.concat(Stream.of(a), ModelTarget.contained(a)))
+                .forEach(a -> collectAnnotations(a.annotationType(), used));
         return filter.stream().anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
     }
 

@@ -83,6 +83,11 @@ loader as well as OpenWebBeans. Register application extensions in
 `META-INF/services/jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension`,
 one fully qualified class name per line.
 
+CDI does not treat an archive with an extension and without a `beans.xml` as a bean
+archive. OpenWebBeans scans such archives by default. Set
+`org.apache.webbeans.scanExtensionJars=false` in `openwebbeans.properties` to follow
+the specification.
+
 Run `mvn -pl webbeans-tck -am verify` to exercise the language model verifier,
 build compatible extensions and invokers with the standalone CDI TCK.
 

@@ -67,13 +67,14 @@ public class BeanInfoImpl implements BeanInfo
 
     public static BeanInfoImpl of(ProcessBean<?> event, BeanManager manager)
     {
+        Annotated annotated = event instanceof ProcessSyntheticBean<?> ? null : event.getAnnotated();
         if (event.getBean() instanceof Interceptor<?> interceptor)
         {
-            return new InterceptorInfoImpl(interceptor, event.getAnnotated(), manager);
+            return new InterceptorInfoImpl(interceptor, annotated, manager);
         }
         AnnotatedParameter<?> disposed = event instanceof ProcessProducerMethod<?, ?> method ? method.getAnnotatedDisposedParameter()
                 : event instanceof ProcessProducerField<?, ?> field ? field.getAnnotatedDisposedParameter() : null;
-        return new BeanInfoImpl(event.getBean(), event instanceof ProcessSyntheticBean<?> ? null : event.getAnnotated(), disposed, manager);
+        return new BeanInfoImpl(event.getBean(), annotated, disposed, manager);
     }
 
     BeanInfoImpl(Bean<?> bean, Annotated annotated, AnnotatedParameter<?> disposed, BeanManager manager)

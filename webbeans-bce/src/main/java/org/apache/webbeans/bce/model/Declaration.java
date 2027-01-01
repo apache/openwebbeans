@@ -19,13 +19,14 @@
 package org.apache.webbeans.bce.model;
 
 import java.lang.annotation.Annotation;
-import java.lang.annotation.Repeatable;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.enterprise.lang.model.AnnotationInfo;
 import jakarta.enterprise.lang.model.declarations.DeclarationInfo;
@@ -52,11 +53,8 @@ abstract class Declaration<E extends AnnotatedElement> implements DeclarationInf
         }
         // OWB also exposes the contents of repeatable containers. The language model
         // exposes those only through repeatableAnnotation().
-        return annotations.stream().filter(a ->
-        {
-            Repeatable repeatable = a.annotationType().getAnnotation(Repeatable.class);
-            return repeatable == null || annotations.stream().noneMatch(c -> c.annotationType() == repeatable.value());
-        }).toList();
+        Set<Annotation> contained = annotations.stream().flatMap(ModelTarget::contained).collect(Collectors.toSet());
+        return annotations.stream().filter(a -> !contained.contains(a)).toList();
     }
 
     @Override

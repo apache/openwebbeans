@@ -177,7 +177,7 @@ public abstract class Configs<I extends DeclarationInfo, C extends DeclarationCo
             // Configurators can reconstruct members from reflection. Preserve the effective
             // annotations, including those supplied by an earlier portable extension.
             modified.remove(element);
-            Collection<Annotation> annotations = info().metadata.get(element);
+            Collection<Annotation> annotations = info().containerAnnotations(element);
             if (annotations != null && !current.equals(annotations))
             {
                 clear.run();

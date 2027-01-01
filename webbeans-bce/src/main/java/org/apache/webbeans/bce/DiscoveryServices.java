@@ -21,8 +21,14 @@ package org.apache.webbeans.bce;
 import java.lang.annotation.Annotation;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.ConversationScoped;
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.NormalScope;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.build.compatible.spi.ClassConfig;
@@ -40,6 +46,9 @@ import org.apache.webbeans.util.WebBeansUtil;
 
 final class DiscoveryServices implements MetaAnnotations, ScannedClasses
 {
+    private static final Set<Class<? extends Annotation>> BUILT_IN_SCOPES = Set.of(ApplicationScoped.class,
+            ConversationScoped.class, Dependent.class, RequestScoped.class, SessionScoped.class);
+
     private final BeforeBeanDiscovery event;
     private final BeanManager manager;
     private final List<Class<? extends AlterableContext>> contexts;
@@ -103,13 +112,23 @@ final class DiscoveryServices implements MetaAnnotations, ScannedClasses
         {
             throw new IllegalArgumentException("Not a scope: " + scope);
         }
+        rejectBuiltIn(scope);
         contexts.add(context);
     }
 
     @Override
     public void addContext(Class<? extends Annotation> scope, boolean normal, Class<? extends AlterableContext> context)
     {
+        rejectBuiltIn(scope);
         event.addScope(scope, normal, false);
         contexts.add(context);
+    }
+
+    private static void rejectBuiltIn(Class<? extends Annotation> scope)
+    {
+        if (BUILT_IN_SCOPES.contains(scope))
+        {
+            throw new IllegalArgumentException("Cannot define a custom context for the built-in scope " + scope.getName());
+        }
     }
 }

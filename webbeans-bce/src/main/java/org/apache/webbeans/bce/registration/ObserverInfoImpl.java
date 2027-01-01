@@ -105,7 +105,7 @@ public record ObserverInfoImpl(ObserverMethod<?> observer, AnnotatedMethod<?> me
     @Override
     public Reception reception()
     {
-        return observer.getReception();
+        return isSynthetic() ? Reception.ALWAYS : observer.getReception();
     }
 
     @Override

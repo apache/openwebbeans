@@ -195,7 +195,12 @@ public enum ModelTypes implements Types
     @Override
     public ParameterizedType parameterized(Class<?> genericType, Type... arguments)
     {
-        return parameterized(of(genericType).asClass(), arguments);
+        Type type = of(genericType);
+        if (!type.isClass())
+        {
+            throw new IllegalArgumentException("Not a generic type: " + genericType);
+        }
+        return parameterized(type.asClass(), arguments);
     }
 
     @Override

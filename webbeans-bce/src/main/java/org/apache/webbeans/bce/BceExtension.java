@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
@@ -107,6 +108,14 @@ public class BceExtension implements Extension, ExtensionArchiveProvider
         return location.contains("WEB-INF/classes/") || location.contains("target/classes/");
     }
 
+    /**
+     * The TCK (PriorityTest) expects that the enhancement and registration phases run for an application without
+     * any bean. Nothing uses this bean, so extensions can change or veto it.
+     */
+    static class Marker
+    {
+    }
+
     private List<ExtensionMethod> methods(Class<? extends Annotation> phase)
     {
         return phases.getOrDefault(phase, List.of());
@@ -125,7 +134,7 @@ public class BceExtension implements Extension, ExtensionArchiveProvider
             return;
         }
 
-        SyntheticComponentsImpl.registerLookup(event);
+        event.addAnnotatedType(Marker.class, Marker.class.getName()).add(Dependent.Literal.INSTANCE);
         DiscoveryServices services = new DiscoveryServices(event, manager, contexts);
         methods(Discovery.class).forEach(method -> method.invoke(messages, services));
         services.register();
@@ -192,9 +201,15 @@ public class BceExtension implements Extension, ExtensionArchiveProvider
     void synthesize(@Observes AfterBeanDiscovery event, BeanManager manager)
     {
         contexts.forEach(context -> event.addContext(SyntheticComponentsImpl.instantiate(context)));
+        if (methods(Synthesis.class).isEmpty())
+        {
+            return;
+        }
+        var disposers = SyntheticComponentsImpl.registerLookup(event);
         for (ExtensionMethod method : methods(Synthesis.class))
         {
-            SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass(), method.method());
+            SyntheticComponentsImpl components = new SyntheticComponentsImpl(event, manager, method.extension().getClass(),
+                    method.method(), disposers);
             method.invoke(messages, components);
             components.complete();
         }

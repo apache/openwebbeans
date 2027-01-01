@@ -27,6 +27,7 @@ import jakarta.enterprise.inject.build.compatible.spi.BeanInfo;
 import jakarta.enterprise.inject.build.compatible.spi.Messages;
 import jakarta.enterprise.inject.build.compatible.spi.ObserverInfo;
 import jakarta.enterprise.inject.spi.AfterDeploymentValidation;
+import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.lang.model.AnnotationTarget;
 
@@ -46,7 +47,8 @@ final class ExtensionMessages implements Messages
     @Override
     public void error(Exception exception)
     {
-        problems.add(exception);
+        // Every error is a deployment problem, but the container rethrows a DefinitionException as it is.
+        problems.add(exception instanceof DefinitionException ? new DeploymentException(exception) : exception);
         // Deployment can abort before AfterDeploymentValidation.
         LOGGER.log(Level.SEVERE, exception.getMessage(), exception);
     }

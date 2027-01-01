@@ -43,10 +43,16 @@ import jakarta.enterprise.lang.model.types.Type;
 public record ModelAnnotation(Class<? extends Annotation> type, Map<String, AnnotationMember> members)
         implements AnnotationInfo, InvocationHandler, Serializable
 {
+    /** Compilers add synthetic methods to an annotation type, e.g. for a lambda in a constant. */
+    static List<Method> declaredMembers(Class<? extends Annotation> type)
+    {
+        return Arrays.stream(type.getDeclaredMethods()).filter(m -> !m.isSynthetic()).toList();
+    }
+
     public static AnnotationInfo of(Annotation annotation)
     {
         Map<String, AnnotationMember> members = new HashMap<>();
-        for (Method method : annotation.annotationType().getDeclaredMethods())
+        for (Method method : declaredMembers(annotation.annotationType()))
         {
             members.put(method.getName(), read(method, annotation));
         }
@@ -113,7 +119,7 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
     public static String identifier(Annotation annotation)
     {
         Map<String, String> members = new TreeMap<>();
-        for (Method method : annotation.annotationType().getDeclaredMethods())
+        for (Method method : declaredMembers(annotation.annotationType()))
         {
             members.put(method.getName(), read(method, annotation).identifier());
         }
@@ -135,9 +141,9 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
             case "annotationType" -> type;
             // OWB derives passivation ids from the qualifiers, so the member order must be stable across JVMs.
             case "toString" -> "@" + name() + new TreeMap<>(members);
-            case "equals" -> type.isInstance(args[0]) && Arrays.stream(type.getDeclaredMethods())
+            case "equals" -> type.isInstance(args[0]) && declaredMembers(type).stream()
                     .allMatch(m -> Objects.deepEquals(value(m), read(m, (Annotation) args[0]).value()));
-            case "hashCode" -> Arrays.stream(type.getDeclaredMethods())
+            case "hashCode" -> declaredMembers(type).stream()
                     .mapToInt(m -> (127 * m.getName().hashCode()) ^ member(m.getName()).hashCode()).sum();
             default -> copy(value(method));
         };

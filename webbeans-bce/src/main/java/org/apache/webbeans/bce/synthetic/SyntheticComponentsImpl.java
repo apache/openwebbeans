@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.TransactionPhase;
@@ -42,7 +43,6 @@ import jakarta.enterprise.inject.build.compatible.spi.SyntheticObserverBuilder;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
-import jakarta.enterprise.inject.spi.BeforeBeanDiscovery;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.configurator.BeanConfigurator;
 import jakarta.enterprise.inject.spi.configurator.ObserverMethodConfigurator;
@@ -59,14 +59,17 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
     private final BeanManager manager;
     private final Class<?> extension;
     private final String idPrefix;
+    private final Map<String, Lookup.Disposer<?>> disposers;
     private final Map<String, Integer> occurrences = new HashMap<>();
     private final List<Runnable> registrations = new ArrayList<>();
 
-    public SyntheticComponentsImpl(AfterBeanDiscovery event, BeanManager manager, Class<?> extension, Method synthesis)
+    public SyntheticComponentsImpl(AfterBeanDiscovery event, BeanManager manager, Class<?> extension, Method synthesis,
+                                   Map<String, Lookup.Disposer<?>> disposers)
     {
         this.event = event;
         this.manager = manager;
         this.extension = extension;
+        this.disposers = disposers;
         idPrefix = "BCE#" + extension.getName() + "#" + synthesis + "#";
     }
 
@@ -97,10 +100,15 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
         registrations.forEach(Runnable::run);
     }
 
-    public static void registerLookup(BeforeBeanDiscovery event)
+    /** Has to be called before the components are completed. */
+    public static Map<String, Lookup.Disposer<?>> registerLookup(AfterBeanDiscovery event)
     {
         // A managed lookup ties dependent objects obtained by a creator to the synthetic bean's lifetime.
-        event.addAnnotatedType(Lookup.class, Lookup.class.getName()).add(Dependent.Literal.INSTANCE);
+        // Extensions can change the annotations of a discovered class, but not those of a synthetic bean.
+        Map<String, Lookup.Disposer<?>> disposers = new ConcurrentHashMap<>();
+        event.<Lookup>addBean().beanClass(Lookup.class).types(Lookup.class).scope(Dependent.class).id(Lookup.class.getName())
+                .createWith(cc -> new Lookup(disposers)).destroyWith((lookup, cc) -> lookup.close());
+        return disposers;
     }
 
     /** Reject at deployment what {@link #instantiate(Class)} cannot create at runtime. */
@@ -235,15 +243,16 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
             BeanConfigurator<T> bean = event.<T>addBean().beanClass(implementation).addType(Object.class)
                     .addTypes(types).qualifiers(qualifiers).scope(scope).stereotypes(stereotypes)
                     .alternative(Boolean.TRUE.equals(alternative)).name(name);
+            // Match by bean metadata even when an extension registers its beans in a different order.
+            // Only otherwise identical registrations need a callback-local sequence number.
+            String key = implementation.getName() + "#" + creator.getName() + "#" + scope.getName() + "#" + name
+                    + "#" + types.stream().map(java.lang.reflect.Type::getTypeName).sorted().toList()
+                    + "#" + qualifiers.stream().map(ModelAnnotation::identifier).sorted().toList();
+            String id = idPrefix + key + "#" + occurrences.merge(key, 1, Integer::sum);
             // Normal scopes serialize the proxy. For pseudo-scopes the instance itself must be serializable.
             if (manager.isNormalScope(scope) || Serializable.class.isAssignableFrom(implementation))
             {
-                // Match by bean metadata even when an extension registers its beans in a different order.
-                // Only otherwise identical registrations need a callback-local sequence number.
-                String key = implementation.getName() + "#" + creator.getName() + "#" + scope.getName() + "#" + name
-                        + "#" + types.stream().map(java.lang.reflect.Type::getTypeName).sorted().toList()
-                        + "#" + qualifiers.stream().map(ModelAnnotation::identifier).sorted().toList();
-                bean.id(idPrefix + key + "#" + occurrences.merge(key, 1, Integer::sum));
+                bean.id(id);
             }
             if (priority != null)
             {
@@ -251,7 +260,11 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
             }
             Parameters params = parameters();
             Class<? extends SyntheticBeanCreator<T>> create = creator;
-            Class<? extends SyntheticBeanDisposer<T>> dispose = disposer;
+            boolean dispose = disposer != null;
+            if (dispose)
+            {
+                disposers.put(id, new Lookup.Disposer<>(disposer, params));
+            }
             boolean dependent = scope == Dependent.class;
             bean.createWith(cc ->
             {
@@ -265,9 +278,9 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
                     {
                         throw new IllegalProductException("Non-dependent synthetic bean returned null: " + implementation);
                     }
-                    if (instance != null && dispose != null)
+                    if (instance != null && dispose)
                     {
-                        lookup.disposeWith(instance, dispose, params);
+                        lookup.disposeWith(instance, id);
                     }
                     return instance;
                 }

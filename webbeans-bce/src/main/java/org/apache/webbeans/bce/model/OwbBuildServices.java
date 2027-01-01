@@ -137,7 +137,7 @@ public final class OwbBuildServices implements BuildServices, AnnotationBuilderF
     {
         Map<String, AnnotationMember> members = new HashMap<>();
         values.forEach((name, value) -> members.put(name, new ModelAnnotation.Value(value)));
-        for (Method method : type.getDeclaredMethods())
+        for (Method method : ModelAnnotation.declaredMembers(type))
         {
             String name = method.getName();
             Object value = values.getOrDefault(name, method.getDefaultValue());

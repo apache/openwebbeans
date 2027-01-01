@@ -24,16 +24,16 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
-import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
-import jakarta.enterprise.inject.Typed;
+import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.build.compatible.spi.Parameters;
 import jakarta.enterprise.inject.build.compatible.spi.SyntheticBeanDisposer;
 import jakarta.enterprise.inject.spi.Bean;
@@ -50,8 +50,9 @@ import org.apache.webbeans.inject.instance.InstanceImpl;
 
 /**
  * Owns the dependent objects of a synthetic creator or disposer.
+ * It is registered as a synthetic bean and must not be discovered as well if this archive gets scanned.
  */
-@Typed(Lookup.class)
+@Vetoed
 class Lookup implements AutoCloseable, Serializable
 {
     private static final long serialVersionUID = 1L;
@@ -59,7 +60,20 @@ class Lookup implements AutoCloseable, Serializable
     private final ConcurrentLinkedDeque<Reference<?>> dependents = new ConcurrentLinkedDeque<>();
     private transient WebBeansContext webBeansContext;
     private transient InjectionPoint point;
-    private Disposal<?> disposal;
+    /** All disposers of the running container. Only available if the container has created this lookup. */
+    private final transient Map<String, Disposer<?>> disposers;
+    private Object product;
+    private String disposer;
+
+    Lookup()
+    {
+        this(Map.of());
+    }
+
+    Lookup(Map<String, Disposer<?>> disposers)
+    {
+        this.disposers = disposers;
+    }
 
     Instance<Object> open(CreationalContext<?> owner, boolean dependent)
     {
@@ -89,35 +103,54 @@ class Lookup implements AutoCloseable, Serializable
         return webBeansContext == null ? WebBeansContext.currentInstance() : webBeansContext;
     }
 
-    <T> void disposeWith(T product, Class<? extends SyntheticBeanDisposer<T>> disposer, Parameters params)
+    /** The parameters of a disposer can contain an invoker, which is not serializable. Keep only the key. */
+    void disposeWith(Object instance, String key)
     {
-        disposal = new Disposal<>(product, disposer, params);
+        product = instance;
+        disposer = key;
     }
 
-    private record Disposal<T>(T product, Class<? extends SyntheticBeanDisposer<T>> disposer, Parameters params)
-            implements Serializable
+    record Disposer<T>(Class<? extends SyntheticBeanDisposer<T>> type, Parameters params)
     {
-        void run(WebBeansContext context)
+        @SuppressWarnings("unchecked")
+        private void dispose(Object product, WebBeansContext context)
         {
             try (Lookup lookup = new Lookup())
             {
-                SyntheticComponentsImpl.instantiate(disposer).dispose(product, lookup.open(context, null), params);
+                SyntheticComponentsImpl.instantiate(type).dispose((T) product, lookup.open(context, null), params);
             }
         }
     }
 
-    @PreDestroy
+    private Disposer<?> disposer(String key)
+    {
+        Map<String, Disposer<?>> available = disposers;
+        if (available == null)
+        {
+            // This lookup was passivated. Ask the container for a new one.
+            var manager = context().getBeanManagerImpl();
+            Bean<?> bean = manager.resolve(manager.getBeans(Lookup.class));
+            available = ((Lookup) manager.getReference(bean, Lookup.class, manager.createCreationalContext(bean))).disposers;
+        }
+        Disposer<?> result = available.get(key);
+        if (result == null)
+        {
+            throw new IllegalStateException("Missing disposer for " + key);
+        }
+        return result;
+    }
+
     @Override
     public void close()
     {
         try
         {
             // The product's dependencies must still be usable during disposal.
-            if (disposal != null)
+            if (product != null)
             {
-                Disposal<?> callback = disposal;
-                disposal = null;
-                callback.run(context());
+                Object instance = product;
+                product = null;
+                disposer(disposer).dispose(instance, context());
             }
         }
         finally

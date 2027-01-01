@@ -27,6 +27,7 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.function.Supplier;
 
 import jakarta.enterprise.inject.build.compatible.spi.AnnotationBuilder;
 import jakarta.enterprise.lang.model.AnnotationInfo;
@@ -122,6 +123,40 @@ public class AnnotationBuilderTest
     public void canInspectJdkFieldsWithEncapsulatedAnnotations()
     {
         new ClassInfoImpl(Thread.class).fields().forEach(field -> field.annotations());
+    }
+
+    @Retention(RetentionPolicy.RUNTIME)
+    @interface WithConstant
+    {
+        // The compiler adds a synthetic method for the lambda.
+        Supplier<String> DEFAULT = () -> "default";
+
+        String name();
+    }
+
+    @WithConstant(name = "a")
+    record ConstantExample()
+    {
+    }
+
+    @Test
+    public void ignoresSyntheticMethods()
+    {
+        WithConstant expected = ConstantExample.class.getAnnotation(WithConstant.class);
+        assertEquals(List.of("name"), List.copyOf(ModelAnnotation.of(expected).members().keySet()));
+        WithConstant actual = (WithConstant) ModelAnnotation.toAnnotation(AnnotationBuilder.of(WithConstant.class).member("name", "a").build());
+        assertEquals(expected, actual);
+        assertEquals(actual, expected);
+        assertEquals(expected.hashCode(), actual.hashCode());
+    }
+
+    @Test
+    public void rejectsParameterizedNonGenericTypes()
+    {
+        for (Class<?> type : List.of(int.class, void.class, String[].class, String.class))
+        {
+            assertThrows(IllegalArgumentException.class, () -> ModelTypes.INSTANCE.parameterized(type, String.class));
+        }
     }
 
     @Test

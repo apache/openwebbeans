@@ -25,6 +25,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -79,7 +80,7 @@ public class SyntheticComponentsTest
     @Test
     public void rejectsInvalidCallbacksBeforeFirstUse()
     {
-        SyntheticComponents components = new SyntheticComponentsImpl(null, null, Extension.class, null);
+        SyntheticComponents components = new SyntheticComponentsImpl(null, null, Extension.class, null, Map.of());
         assertThrows(DeploymentException.class, () -> components.addBean(Product.class).createWith(Hidden.class));
         assertThrows(DeploymentException.class, () -> components.addBean(Product.class).disposeWith(AbstractDisposer.class));
         assertThrows(DeploymentException.class, () -> components.addObserver(Product.class).observeWith(NoDefaultConstructor.class));

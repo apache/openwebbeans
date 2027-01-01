@@ -21,8 +21,9 @@ package org.apache.webbeans.bce.model;
 import java.lang.annotation.Annotation;
 import java.lang.annotation.Repeatable;
 import java.util.Collection;
-import java.util.List;
+import java.util.Objects;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.lang.model.AnnotationInfo;
 import jakarta.enterprise.lang.model.AnnotationMember;
@@ -53,14 +54,20 @@ interface ModelTarget extends AnnotationTarget
     @Override
     default <T extends Annotation> Collection<AnnotationInfo> repeatableAnnotation(Class<T> type)
     {
-        Repeatable repeatable = type.getAnnotation(Repeatable.class);
-        AnnotationInfo container = repeatable == null ? null : annotation(repeatable.value());
-        if (container != null)
-        {
-            return container.value().asArray().stream().map(AnnotationMember::asNestedAnnotation).toList();
-        }
-        AnnotationInfo single = annotation(type);
-        return single == null ? List.of() : List.of(single);
+        return javaAnnotations().stream().flatMap(a -> Stream.concat(Stream.of(a), contained(a)))
+                .filter(a -> a.annotationType() == type).map(ModelAnnotation::of).toList();
+    }
+
+    /** The annotations inside a container, or nothing if the annotation is not the container of a repeatable one. */
+    static Stream<Annotation> contained(Annotation annotation)
+    {
+        Class<? extends Annotation> type = annotation.annotationType();
+        // Check the declaration first. Reading a member can fail, e.g. if a class literal is missing at runtime.
+        boolean container = ModelAnnotation.declaredMembers(type).stream().filter(m -> m.getName().equals(AnnotationMember.VALUE))
+                .map(m -> m.getReturnType().getComponentType()).filter(Objects::nonNull)
+                .map(c -> c.getAnnotation(Repeatable.class)).anyMatch(r -> r != null && r.value() == type);
+        return container ? ModelAnnotation.of(annotation).value().asArray().stream()
+                .map(member -> (Annotation) ((ModelAnnotation.Value) member).value()) : Stream.empty();
     }
 
     @Override
