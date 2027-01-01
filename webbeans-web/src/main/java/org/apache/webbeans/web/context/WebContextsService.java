@@ -656,15 +656,27 @@ public class WebContextsService extends AbstractContextsService
         final boolean fireEvents = shouldFireRequestLifecycleEvents();
         try
         {
-            if (supportsConversation)
+            try
             {
-                destroyOutdatedConversations(state.conversationContext);
+                if (supportsConversation)
+                {
+                    destroyOutdatedConversations(state.conversationContext);
+                }
             }
-            destroyPropagatedSessionContext(context);
-            if (fireEvents)
+            finally
             {
-                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                        payload, BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                try
+                {
+                    destroyPropagatedSessionContext(context);
+                }
+                finally
+                {
+                    if (fireEvents)
+                    {
+                        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                                payload, BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                    }
+                }
             }
         }
         finally
@@ -712,10 +724,16 @@ public class WebContextsService extends AbstractContextsService
         }
         finally
         {
-            sessionContext.destroy();
+            try
+            {
+                sessionContext.destroy();
+            }
+            finally
+            {
+                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        payload, DestroyedLiteral.INSTANCE_SESSION_SCOPED);
+            }
         }
-        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload, DestroyedLiteral.INSTANCE_SESSION_SCOPED);
     }
 
 
@@ -981,9 +999,13 @@ public class WebContextsService extends AbstractContextsService
         final ConversationContext context = state.conversationContext;
         try
         {
-            context.destroy();
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                new Object(), DestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
+            // not active anymore if it got destroyed with the session already
+            if (context.isActive())
+            {
+                // otherwise a propagated session would destroy it again at the end of the request
+                conversationManager.removeConversationFromStorage(context);
+                conversationManager.destroyConversationContext(context);
+            }
         }
         finally
         {

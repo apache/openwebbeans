@@ -168,14 +168,10 @@ public class ConversationManager
      */
     public boolean removeConversationFromStorage(ConversationContext conversationContext)
     {
-        Context sessionContext = webBeansContext.getContextsService().getCurrentContext(SessionScoped.class);
-        if (sessionContext != null)
-        {
-            Set<ConversationContext> sessionConversations = getSessionConversations(sessionContext, true);
-            return sessionConversations.remove(conversationContext);
-        }
-
-        return false;
+        // must not create a session only to remove something from it
+        Context sessionContext = webBeansContext.getContextsService().getCurrentContext(SessionScoped.class, false);
+        Set<ConversationContext> sessionConversations = getSessionConversations(sessionContext, false);
+        return sessionConversations != null && sessionConversations.remove(conversationContext);
     }
 
 
@@ -222,16 +218,27 @@ public class ConversationManager
     /**
      * Destroy the given ConversationContext and fire the proper
      * &#064;Destroyed event with the correct payload.
+     * The context is destroyed even if an observer fails.
      */
     public void destroyConversationContext(ConversationContext ctx)
     {
-        webBeansContext.getBeanManagerImpl().fireEvent(
-                getLifecycleEventPayload(ctx), BeforeDestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
-
-        ctx.destroy();
-
-        webBeansContext.getBeanManagerImpl().fireEvent(
-            getLifecycleEventPayload(ctx), DestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+        try
+        {
+            webBeansContext.getBeanManagerImpl().fireEvent(
+                    getLifecycleEventPayload(ctx), BeforeDestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+        }
+        finally
+        {
+            try
+            {
+                ctx.destroy();
+            }
+            finally
+            {
+                webBeansContext.getBeanManagerImpl().fireEvent(
+                    getLifecycleEventPayload(ctx), DestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+            }
+        }
     }
 
     public Object getLifecycleEventPayload(ConversationContext ctx)

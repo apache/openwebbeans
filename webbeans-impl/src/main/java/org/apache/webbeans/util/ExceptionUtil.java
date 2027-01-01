@@ -39,6 +39,22 @@ public abstract class ExceptionUtil
         return null; //not needed due to the helper trick, but it's easier for using it
     }
 
+    /**
+     * For cleanups which have to go on after a failure.
+     * @return the first failure, with all later ones added as suppressed
+     */
+    public static Throwable collect(Throwable first, Throwable next)
+    {
+        if (first == null)
+        {
+            return next;
+        }
+        if (first != next)
+        {
+            first.addSuppressed(next);
+        }
+        return first;
+    }
 
     /**
      * This is for debugging/logging purpose only!
