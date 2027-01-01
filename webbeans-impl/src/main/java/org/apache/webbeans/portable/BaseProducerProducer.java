@@ -19,11 +19,13 @@
 package org.apache.webbeans.portable;
 
 import org.apache.webbeans.config.WebBeansContext;
+import org.apache.webbeans.container.BeanManagerImpl;
 import org.apache.webbeans.context.creational.CreationalContextImpl;
 import org.apache.webbeans.inject.InjectableMethod;
 import org.apache.webbeans.spi.plugins.OpenWebBeansEjbPlugin;
 import org.apache.webbeans.util.Asserts;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Disposes;
@@ -115,7 +117,7 @@ public abstract class BaseProducerProducer<T, P> extends AbstractProducer<T>
 
                 if (!Modifier.isStatic(disposalMethod.getModifiers()))
                 {
-                    parentInstance = (P)webBeansContext.getBeanManagerImpl().getReference(owner, owner.getBeanClass(), parentCreationalContext);
+                    parentInstance = getParentInstance(parentCreationalContext);
                 }
 
                 m = new InjectableMethod<>(disposalMethod, parentInstance, this, (CreationalContextImpl<T>) parentCreationalContext, disposalIPs);
@@ -133,6 +135,18 @@ public abstract class BaseProducerProducer<T, P> extends AbstractProducer<T>
                 }
             }
         }
+    }
+
+    /**
+     * @param creationalContext gets released after the invocation of the producer or disposer method. It must only be
+     *                          used for &#064;Dependent parents, all others need to keep their dependent objects.
+     */
+    @SuppressWarnings("unchecked")
+    protected P getParentInstance(CreationalContext<P> creationalContext)
+    {
+        BeanManagerImpl beanManager = webBeansContext.getBeanManagerImpl();
+        return (P) beanManager.getReference(owner, owner.getBeanClass(),
+                owner.getScope() == Dependent.class ? creationalContext : beanManager.createCreationalContext(owner));
     }
 
     public Set<InjectionPoint> getDisposalIPs()

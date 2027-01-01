@@ -28,18 +28,24 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Member;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.AlterableContext;
 import jakarta.enterprise.context.spi.Context;
+import jakarta.enterprise.context.spi.Contextual;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.Annotated;
@@ -49,12 +55,14 @@ import jakarta.enterprise.util.TypeLiteral;
 import jakarta.inject.Provider;
 
 import org.apache.webbeans.annotation.DefaultLiteral;
+import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.OwbParametrizedTypeImpl;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
 import org.apache.webbeans.container.InjectionResolver;
 import org.apache.webbeans.context.creational.CreationalContextImpl;
 import org.apache.webbeans.intercept.NormalScopedBeanInterceptorHandler;
+import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.proxy.OwbNormalScopeProxy;
 import org.apache.webbeans.util.ClassUtil;
 import org.apache.webbeans.util.InjectionExceptionUtil;
@@ -70,6 +78,8 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 {
     private static final long serialVersionUID = -8401944412490389024L;
 
+    private static final Logger logger = WebBeansLoggerFacade.getLogger(InstanceImpl.class);
+
     /** Injected class type */
     private Type injectionClazz;
 
@@ -83,7 +93,11 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 
     private WebBeansContext webBeansContext;
 
-    private Map<Object, CreationalContextImpl<?>> creationalContexts;
+    /**
+     * The dependent objects obtained from this Instance or any selection of it, shared by the whole tree of selections.
+     * Different producers might return the same object, thus there is one entry per bean. Guarded by itself.
+     */
+    private transient Map<Object, List<DependentObject>> dependents;
 
     private boolean strictValidation;
 
@@ -97,6 +111,13 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
      */
     public InstanceImpl(Type injectionClazz, InjectionPoint injectionPoint, WebBeansContext webBeansContext, Annotation... qualifiers)
     {
+        this(new IdentityHashMap<>(1), injectionClazz, injectionPoint, webBeansContext, qualifiers);
+    }
+
+    private InstanceImpl(Map<Object, List<DependentObject>> dependents, Type injectionClazz, InjectionPoint injectionPoint,
+                         WebBeansContext webBeansContext, Annotation... qualifiers)
+    {
+        this.dependents = dependents;
         this.injectionClazz = injectionClazz;
         this.injectionPoint = injectionPoint;
 
@@ -217,7 +238,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
                 qualifierAnnotations.toArray(new Annotation[0]) :
                 concatenateQualifiers(qualifiers);
         return new InstanceImpl<>(
-            injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
+            dependents, injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
             webBeansContext, newQualifiersArray);
     }
 
@@ -243,7 +264,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             : qualifierAnnotations.toArray(new Annotation[0]);
         final InjectionPoint nextInjectionPoint = injectionPoint == null ? null
             : new InstanceInjectionPoint(injectionPoint, effectiveQualifiers, instanceTypeOverrideForSelectClass(injectionPoint, sub));
-        return new InstanceImpl<>(sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
+        return new InstanceImpl<>(dependents, sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
     }
 
     /**
@@ -337,14 +358,59 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         }
         else
         {
-            if (creationalContexts != null)
+            DependentObject dependent = removeDependent(instance);
+            if (dependent != null)
             {
-                CreationalContextImpl<?> creationalContext = creationalContexts.remove(instance);
-                if (creationalContext == null)
-                {
-                    throw new IllegalArgumentException("instance " + instance + " not produced with this Instance<?>");
-                }
-                creationalContext.destroyDependent(instance);
+                dependent.destroy(instance);
+            }
+        }
+    }
+
+    /**
+     * @return the removed entry or {@code null} if the instance is no dependent object of this tree of selections,
+     *         e.g. because it is a &#064;Singleton or already got destroyed.
+     */
+    private DependentObject removeDependent(T instance)
+    {
+        synchronized (dependents)
+        {
+            List<DependentObject> candidates = dependents.get(instance);
+            if (candidates == null)
+            {
+                return null;
+            }
+            DependentObject dependent = candidates.stream()
+                .filter(candidate -> candidate.origin == this)
+                .findFirst()
+                .orElse(candidates.get(0));
+            candidates.remove(dependent);
+            if (candidates.isEmpty())
+            {
+                dependents.remove(instance);
+            }
+            return dependent;
+        }
+    }
+
+    private void addDependent(T instance, CreationalContextImpl<?> creationalContext)
+    {
+        Contextual<T> contextual = creationalContext.removeDependent(instance);
+        synchronized (dependents)
+        {
+            List<DependentObject> candidates = dependents.computeIfAbsent(instance, key -> new ArrayList<>(1));
+            DependentObject dependent = candidates.stream()
+                .filter(candidate -> candidate.contextual == contextual)
+                .findFirst()
+                .orElse(null);
+            if (dependent == null)
+            {
+                dependent = new DependentObject(this, contextual);
+                candidates.add(dependent);
+            }
+            // a producer might always return the same object, don't pile up empty contexts for it
+            if (dependent.creationalContexts.isEmpty() || creationalContext.hasDependents())
+            {
+                dependent.creationalContexts.add(creationalContext);
             }
         }
     }
@@ -359,11 +425,11 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         try
         {
             T reference = (T) beanManager.getReference(bean, injectionClazz, creationalContext);
-            if (creationalContexts == null)
+            if (bean.getScope() == Dependent.class)
             {
-                creationalContexts = new IdentityHashMap<>();
+                // all other scopes own their contextual instances, including the dependent objects of those
+                addDependent(reference, creationalContext);
             }
-            creationalContexts.put(reference, creationalContext);
             return reference;
         }
         finally
@@ -385,6 +451,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     private void readObject(java.io.ObjectInputStream in) throws IOException, ClassNotFoundException
     {
         webBeansContext = WebBeansContext.currentInstance();
+        dependents = new IdentityHashMap<>(1);
         ObjectInputStream inputStream = new OwbCustomObjectInputStream(in, WebBeansUtil.getCurrentClassLoader());
         injectionClazz = (Type)inputStream.readObject();
         qualifierAnnotations = (Set<Annotation>)inputStream.readObject();
@@ -416,13 +483,57 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         return builder.toString();
     }
 
+    /**
+     * Destroys all remaining dependent objects of the whole tree of selections.
+     */
     public void release()
     {
-        if (creationalContexts != null)
+        Map<Object, List<DependentObject>> released;
+        synchronized (dependents)
         {
-            for (CreationalContextImpl<?> creationalContext : creationalContexts.values())
+            released = new IdentityHashMap<>(dependents);
+            dependents.clear();
+        }
+        // destroying invokes user code which might use this Instance again
+        released.forEach((instance, candidates) -> candidates.forEach(dependent ->
+        {
+            try
             {
-                creationalContext.release();
+                dependent.destroy(instance);
+            }
+            catch (RuntimeException e)
+            {
+                // must not prevent the destruction of the others
+                logger.log(Level.SEVERE, WebBeansLoggerFacade.constructMessage(OWBLogConst.FATAL_0001, dependent.contextual), e);
+            }
+        }));
+    }
+
+    private static final class DependentObject
+    {
+        private final InstanceImpl<?> origin;
+        private final Contextual<?> contextual;
+        private final List<CreationalContextImpl<?>> creationalContexts = new ArrayList<>(1);
+
+        private DependentObject(InstanceImpl<?> origin, Contextual<?> contextual)
+        {
+            this.origin = origin;
+            this.contextual = contextual;
+        }
+
+        @SuppressWarnings("unchecked")
+        private void destroy(Object instance)
+        {
+            try
+            {
+                if (contextual != null)
+                {
+                    ((Contextual<Object>) contextual).destroy(instance, (CreationalContextImpl<Object>) creationalContexts.get(0));
+                }
+            }
+            finally
+            {
+                creationalContexts.forEach(CreationalContextImpl::release);
             }
         }
     }
