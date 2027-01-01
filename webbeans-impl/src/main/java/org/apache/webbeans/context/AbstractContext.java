@@ -227,7 +227,7 @@ public abstract class AbstractContext implements AlterableContext, Serializable
             {
                 destroyInstance(contextual);
             }
-            catch (RuntimeException | Error e)
+            catch (Throwable e)
             {
                 failure = ExceptionUtil.collect(failure, e);
             }

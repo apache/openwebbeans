@@ -22,6 +22,7 @@ import jakarta.enterprise.context.spi.Context;
 
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.context.SingletonContext;
+import org.apache.webbeans.util.ExceptionUtil;
 
 
 public class DefaultContextsService extends BaseSeContextsService
@@ -41,14 +42,7 @@ public class DefaultContextsService extends BaseSeContextsService
     @Override
     protected void destroyGlobalContexts()
     {
-        SingletonContext singletonCtx = singletonContext.get();
-        if (singletonCtx != null)
-        {
-            singletonCtx.destroy();
-            singletonContext.set(null);
-            singletonContext.remove();
-        }
-        super.destroyGlobalContexts();
+        ExceptionUtil.runAll(this::destroySingletonContext, super::destroyGlobalContexts);
     }
 
     @Override
@@ -69,12 +63,17 @@ public class DefaultContextsService extends BaseSeContextsService
     @Override
     protected void destroySingletonContext()
     {
-        if(singletonContext.get() != null)
+        try
         {
-            singletonContext.get().destroy();   
+            if(singletonContext.get() != null)
+            {
+                singletonContext.get().destroy();
+            }
         }
-
-        singletonContext.set(null);
-        singletonContext.remove();
+        finally
+        {
+            singletonContext.set(null);
+            singletonContext.remove();
+        }
     }
 }

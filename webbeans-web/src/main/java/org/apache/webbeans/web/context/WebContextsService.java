@@ -24,6 +24,7 @@ import org.apache.webbeans.annotation.InitializedLiteral;
 import org.apache.webbeans.config.OWBLogConst;
 import org.apache.webbeans.config.OpenWebBeansConfiguration;
 import org.apache.webbeans.config.WebBeansContext;
+import org.apache.webbeans.context.AbstractContext;
 import org.apache.webbeans.context.AbstractContextsService;
 import org.apache.webbeans.context.ApplicationContext;
 import org.apache.webbeans.context.ConversationContext;
@@ -35,6 +36,7 @@ import org.apache.webbeans.el.ELContextStore;
 import org.apache.webbeans.intercept.SessionScopedBeanInterceptorHandler;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.intercept.RequestScopedBeanInterceptorHandler;
+import org.apache.webbeans.util.ExceptionUtil;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.ContextException;
@@ -322,54 +324,60 @@ public class WebContextsService extends AbstractContextsService
     @Override
     public void destroy(Object destroyObject)
     {
-        final ContextState state = getState(false);
-        try
-        {
-            if (state != null)
+        // a failing context must not keep the remaining ones alive
+        ExceptionUtil.runAll(
+            () -> destroyState(getState(false)),
+            this::removeThreadLocals,
+            () ->
             {
                 try
                 {
-                    if (state.requestContext != null)
-                    {
-                        state.requestContext.destroy();
-                    }
-                    if (state.sessionContext != null)
-                    {
-                        state.sessionContext.destroy();
-                    }
-                    if (state.conversationContext != null)
-                    {
-                        state.conversationContext.destroy();
-                    }
+                    destroyContext(singletonContext);
                 }
                 finally
                 {
-                    state.requestContext = null;
-                    state.sessionContext = null;
-                    state.conversationContext = null;
+                    singletonContext = null;
                 }
-            }
+            },
+            () -> destroyContext(applicationContext),
+            () ->
+            {
+                if (applicationContext != null)
+                {
+                    applicationContext.destroySystemBeans();
+                }
+            });
+    }
+
+    private void destroyState(final ContextState state)
+    {
+        if (state == null)
+        {
+            return;
+        }
+        try
+        {
+            ExceptionUtil.runAll(
+                () -> destroyContext(state.requestContext),
+                () -> destroyContext(state.sessionContext),
+                () -> destroyContext(state.conversationContext));
         }
         finally
         {
-            removeThreadLocals();
-        }
-
-        if (singletonContext != null)
-        {
-            singletonContext.destroy();
-            singletonContext = null;
-        }
-
-        if (applicationContext != null)
-        {
-            applicationContext.destroy();
-            applicationContext.destroySystemBeans();
+            state.requestContext = null;
+            state.sessionContext = null;
+            state.conversationContext = null;
         }
     }
-    
-    
-    
+
+    private static void destroyContext(final AbstractContext context)
+    {
+        if (context != null)
+        {
+            context.destroy();
+        }
+    }
+
     /**
      * {@inheritDoc}
      */
@@ -928,17 +936,16 @@ public class WebContextsService extends AbstractContextsService
         //Destroy context
         if(applicationContext != null && !applicationContext.isDestroyed())
         {
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                endObject != null ? endObject : new Object(),
-                BeforeDestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
-
-            applicationContext.destroy();
-            // this is needed to get rid of ApplicationScoped beans which are cached inside the proxies...
-            webBeansContext.getBeanManagerImpl().clearCacheProxies();
-
-            Object payload = endObject instanceof ServletContext ? endObject : new Object();
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload, DestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
+            ExceptionUtil.runAll(
+                () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        endObject != null ? endObject : new Object(),
+                        BeforeDestroyedLiteral.INSTANCE_APPLICATION_SCOPED),
+                applicationContext::destroy,
+                // this is needed to get rid of ApplicationScoped beans which are cached inside the proxies...
+                () -> webBeansContext.getBeanManagerImpl().clearCacheProxies(),
+                () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        endObject instanceof ServletContext ? endObject : new Object(),
+                        DestroyedLiteral.INSTANCE_APPLICATION_SCOPED));
         }
     }
     
@@ -976,14 +983,13 @@ public class WebContextsService extends AbstractContextsService
         if (singletonContext != null)
         {
             Object payload = endObject != null ? endObject : new Object();
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload, BeforeDestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
-
-            singletonContext.destroy();
-
-            singletonContext = null;
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                payload, DestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
+            ExceptionUtil.runAll(
+                () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        payload, BeforeDestroyedLiteral.INSTANCE_SINGLETON_SCOPED),
+                singletonContext::destroy,
+                () -> singletonContext = null,
+                () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        payload, DestroyedLiteral.INSTANCE_SINGLETON_SCOPED));
         }
     }
 

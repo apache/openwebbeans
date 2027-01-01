@@ -32,6 +32,8 @@ import org.apache.webbeans.config.WebBeansFinder;
 import org.apache.webbeans.corespi.se.BaseSeContextsService;
 import org.apache.webbeans.el.ELContextStore;
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
+import org.apache.webbeans.spi.ContextsService;
+import org.apache.webbeans.util.ExceptionUtil;
 import org.apache.webbeans.util.WebBeansUtil;
 
 /**
@@ -80,18 +82,23 @@ public class StandaloneLifeCycle extends AbstractLifeCycle
     @Override
     public void beforeStopApplication(Object endObject)
     {
-        webBeansContext.getContextsService().endContext(RequestScoped.class, null);
-        webBeansContext.getContextsService().endContext(ConversationScoped.class, null);
-        webBeansContext.getContextsService().endContext(SessionScoped.class, null);
-        webBeansContext.getContextsService().endContext(ApplicationScoped.class, null);
-        webBeansContext.getContextsService().endContext(Singleton.class, null);
-
-        // clean up the EL caches after each request
-        ELContextStore elStore = ELContextStore.getInstance(false);
-        if (elStore != null)
-        {
-            elStore.destroyELContextStore();
-        }
+        // a failing context must not keep the remaining ones alive
+        final ContextsService contextsService = webBeansContext.getContextsService();
+        ExceptionUtil.runAll(
+            () -> contextsService.endContext(RequestScoped.class, null),
+            () -> contextsService.endContext(ConversationScoped.class, null),
+            () -> contextsService.endContext(SessionScoped.class, null),
+            () -> contextsService.endContext(ApplicationScoped.class, null),
+            () -> contextsService.endContext(Singleton.class, null),
+            () ->
+            {
+                // clean up the EL caches after each request
+                ELContextStore elStore = ELContextStore.getInstance(false);
+                if (elStore != null)
+                {
+                    elStore.destroyELContextStore();
+                }
+            });
     }
 
     @Override

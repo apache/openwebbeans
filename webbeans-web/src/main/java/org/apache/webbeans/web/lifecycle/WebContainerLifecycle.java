@@ -30,6 +30,7 @@ import org.apache.webbeans.logger.WebBeansLoggerFacade;
 import org.apache.webbeans.spi.ContextsService;
 import org.apache.webbeans.spi.ResourceInjectionService;
 import org.apache.webbeans.spi.adaptor.ELAdaptor;
+import org.apache.webbeans.util.ExceptionUtil;
 import org.apache.webbeans.web.context.WebContextsService;
 import org.apache.webbeans.web.util.ServletCompatibilityUtil;
 
@@ -167,22 +168,29 @@ public class WebContainerLifecycle extends AbstractLifeCycle
     protected void beforeStopApplication(Object stopObject)
     {
         final ContextsService contextsService = webBeansContext.getContextsService();
-        contextsService.endContext(RequestScoped.class, null);
-        if (AbstractContextsService.class.isInstance(contextsService) &&
-                AbstractContextsService.class.cast(contextsService).isSupportsConversation())
-        {
-            contextsService.endContext(ConversationScoped.class, null);
-        }
-        contextsService.endContext(SessionScoped.class, null);
-        contextsService.endContext(ApplicationScoped.class, null);
-        contextsService.endContext(Singleton.class, null);
-
-        // clean up the EL caches after each request
-        ELContextStore elStore = ELContextStore.getInstance(false);
-        if (elStore != null)
-        {
-            elStore.destroyELContextStore();
-        }
+        // a failing context must not keep the remaining ones alive
+        ExceptionUtil.runAll(
+            () -> contextsService.endContext(RequestScoped.class, null),
+            () ->
+            {
+                if (AbstractContextsService.class.isInstance(contextsService) &&
+                        AbstractContextsService.class.cast(contextsService).isSupportsConversation())
+                {
+                    contextsService.endContext(ConversationScoped.class, null);
+                }
+            },
+            () -> contextsService.endContext(SessionScoped.class, null),
+            () -> contextsService.endContext(ApplicationScoped.class, null),
+            () -> contextsService.endContext(Singleton.class, null),
+            () ->
+            {
+                // clean up the EL caches after each request
+                ELContextStore elStore = ELContextStore.getInstance(false);
+                if (elStore != null)
+                {
+                    elStore.destroyELContextStore();
+                }
+            });
     }
 
     /**

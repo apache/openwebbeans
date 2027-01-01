@@ -45,6 +45,7 @@ import org.apache.webbeans.conversation.ConversationImpl;
 import org.apache.webbeans.conversation.ConversationManager;
 import org.apache.webbeans.intercept.RequestScopedBeanInterceptorHandler;
 import org.apache.webbeans.intercept.SessionScopedBeanInterceptorHandler;
+import org.apache.webbeans.util.ExceptionUtil;
 
 
 public abstract class BaseSeContextsService extends AbstractContextsService
@@ -191,44 +192,73 @@ public abstract class BaseSeContextsService extends AbstractContextsService
     @Override
     public void destroy(Object destroyObject)
     {
+        // a failing context must not keep the remaining ones alive
+        ExceptionUtil.runAll(
+            this::destroyCurrentRequestContext,
+            this::destroyCurrentSessionContext,
+            this::destroyCurrentConversationContext,
+            dependentContext::remove,
+            this::destroyGlobalContexts);
+    }
+
+    private void destroyCurrentRequestContext()
+    {
         RequestContext requestCtx = requestContext.get();
-        if (requestCtx != null)
+        try
         {
-            requestCtx.destroy();
+            if (requestCtx != null)
+            {
+                requestCtx.destroy();
+            }
+        }
+        finally
+        {
             RequestScopedBeanInterceptorHandler.removeThreadLocals();
             requestContext.set(null);
             requestContext.remove();
         }
+    }
 
+    private void destroyCurrentSessionContext()
+    {
         SessionContext sessionCtx = sessionContext.get();
-        if (sessionCtx != null)
+        try
         {
-            sessionCtx.destroy();
+            if (sessionCtx != null)
+            {
+                sessionCtx.destroy();
+            }
+        }
+        finally
+        {
             SessionScopedBeanInterceptorHandler.removeThreadLocals();
             sessionContext.set(null);
             sessionContext.remove();
         }
+    }
 
+    private void destroyCurrentConversationContext()
+    {
         ConversationContext conversationCtx = conversationContext.get();
-        if (conversationCtx != null)
+        try
         {
-            conversationCtx.destroy();
+            if (conversationCtx != null)
+            {
+                conversationCtx.destroy();
+            }
+        }
+        finally
+        {
             conversationContext.set(null);
             conversationContext.remove();
         }
-
-        dependentContext.set(null);
-        dependentContext.remove();
-
-        destroyGlobalContexts();
     }
 
     protected void destroyGlobalContexts()
     {
         if (applicationContext != null)
         {
-            applicationContext.destroy();
-            applicationContext.destroySystemBeans();
+            ExceptionUtil.runAll(applicationContext::destroy, applicationContext::destroySystemBeans);
         }
     }
 
@@ -371,21 +401,26 @@ public abstract class BaseSeContextsService extends AbstractContextsService
         if(applicationContext != null && !applicationContext.isDestroyed())
         {
             final boolean fireApplicationScopeEvents = fireApplicationScopeEvents();
-            if (fireApplicationScopeEvents)
-            {
-                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                        new Object(), BeforeDestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
-            }
-
-            applicationContext.destroy();
-
-            // this is needed to get rid of ApplicationScoped beans which are cached inside the proxies...
-            WebBeansContext.currentInstance().getBeanManagerImpl().clearCacheProxies();
-            if (fireApplicationScopeEvents)
-            {
-                webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                        new Object(), DestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
-            }
+            ExceptionUtil.runAll(
+                () ->
+                {
+                    if (fireApplicationScopeEvents)
+                    {
+                        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                                new Object(), BeforeDestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
+                    }
+                },
+                applicationContext::destroy,
+                // this is needed to get rid of ApplicationScoped beans which are cached inside the proxies...
+                () -> WebBeansContext.currentInstance().getBeanManagerImpl().clearCacheProxies(),
+                () ->
+                {
+                    if (fireApplicationScopeEvents)
+                    {
+                        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                                new Object(), DestroyedLiteral.INSTANCE_APPLICATION_SCOPED);
+                    }
+                });
         }
     }
 
@@ -401,78 +436,75 @@ public abstract class BaseSeContextsService extends AbstractContextsService
         {
             return;
         }
-        if(conversationContext.get() != null)
-        {
-            conversationContext.get().destroy();   
-        }
-
-        conversationContext.set(null);
-        conversationContext.remove();
+        destroyCurrentConversationContext();
     }
 
     
     private void stopRequestContext()
     {
-        // cleanup open conversations first
-        if (supportsConversation)
-        {
-            destroyOutdatedConversations(conversationContext.get());
-            conversationContext.set(null);
-            conversationContext.remove();
-        }
-
-
-        final RequestContext ctx = BaseSeContextsService.requestContext.get();
-        if (ctx != null && shouldFireRequestLifecycleEvents())
-        {
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                    new Object(), BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
-        }
-
-        if (ctx != null)
-        {
-            ctx.destroy();
-        }
-
-        BaseSeContextsService.requestContext.set(null);
-        BaseSeContextsService.requestContext.remove();
-        RequestScopedBeanInterceptorHandler.removeThreadLocals();
-
-        if (ctx != null && shouldFireRequestLifecycleEvents())
-        {
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                    ctx, DestroyedLiteral.INSTANCE_REQUEST_SCOPED);
-        }
+        final RequestContext ctx = requestContext.get();
+        ExceptionUtil.runAll(
+            () ->
+            {
+                // cleanup open conversations first
+                if (supportsConversation)
+                {
+                    try
+                    {
+                        destroyOutdatedConversations(conversationContext.get());
+                    }
+                    finally
+                    {
+                        conversationContext.set(null);
+                        conversationContext.remove();
+                    }
+                }
+            },
+            () ->
+            {
+                if (ctx != null && shouldFireRequestLifecycleEvents())
+                {
+                    webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                            new Object(), BeforeDestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                }
+            },
+            this::destroyCurrentRequestContext,
+            () ->
+            {
+                if (ctx != null && shouldFireRequestLifecycleEvents())
+                {
+                    webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                            ctx, DestroyedLiteral.INSTANCE_REQUEST_SCOPED);
+                }
+            });
     }
 
     
     private void stopSessionContext()
     {
-        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                new Object(), BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED);
-        SessionContext activeContext = sessionContext.get();
-        if(activeContext != null)
-        {
-            activeContext.destroy();   
-        }
-
-        sessionContext.set(null);
-        sessionContext.remove();
-        SessionScopedBeanInterceptorHandler.removeThreadLocals();
-        if (activeContext != null)
-        {
-            webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-                new Object(), DestroyedLiteral.INSTANCE_SESSION_SCOPED);
-        }
+        final SessionContext activeContext = sessionContext.get();
+        ExceptionUtil.runAll(
+            () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                    new Object(), BeforeDestroyedLiteral.INSTANCE_SESSION_SCOPED),
+            this::destroyCurrentSessionContext,
+            () ->
+            {
+                if (activeContext != null)
+                {
+                    webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                        new Object(), DestroyedLiteral.INSTANCE_SESSION_SCOPED);
+                }
+            });
     }
 
     
     private void stopSingletonContext()
     {
-        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-            new Object(), BeforeDestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
-        destroySingletonContext();
-        webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
-            new Object(), DestroyedLiteral.INSTANCE_SINGLETON_SCOPED);
+        ExceptionUtil.runAll(
+            () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                    new Object(), BeforeDestroyedLiteral.INSTANCE_SINGLETON_SCOPED),
+            this::destroySingletonContext,
+            () -> webBeansContext.getBeanManagerImpl().fireContextLifecyleEvent(
+                    new Object(), DestroyedLiteral.INSTANCE_SINGLETON_SCOPED));
     }
 }
