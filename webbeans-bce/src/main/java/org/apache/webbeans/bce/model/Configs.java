@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.inject.build.compatible.spi.ClassConfig;
 import jakarta.enterprise.inject.build.compatible.spi.DeclarationConfig;
@@ -83,7 +84,7 @@ public abstract class Configs<I extends DeclarationInfo, C extends DeclarationCo
     @Override
     public C addAnnotation(Annotation annotation)
     {
-        return update(annotations -> annotations.add(annotation));
+        return update(annotations -> ModelAnnotation.add(annotations, annotation));
     }
 
     @Override
@@ -168,7 +169,9 @@ public abstract class Configs<I extends DeclarationInfo, C extends DeclarationCo
             Parameter[] parameters = member.getParameters();
             for (AnnotatedParameterConfigurator<?> param : params)
             {
-                apply(parameters[param.getAnnotated().getPosition()], param.getAnnotated().getAnnotations(), param::removeAll, param::add);
+                // Unlike the other configurators, OWB's parameter configurator does not read the content of a container annotation.
+                apply(parameters[param.getAnnotated().getPosition()], param.getAnnotated().getAnnotations(), param::removeAll,
+                        a -> Stream.concat(Stream.of(a), ModelTarget.contained(a)).forEach(param::add));
             }
         }
 

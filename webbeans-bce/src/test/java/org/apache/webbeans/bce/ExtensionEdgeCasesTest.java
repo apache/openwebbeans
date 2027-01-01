@@ -1087,6 +1087,76 @@ public class ExtensionEdgeCasesTest
         }
     }
 
+    // Repeatable annotations added one by one
+
+    @Test
+    public void combinesAddedRepeatableAnnotations()
+    {
+        // No annotation, a single one and a container are declared.
+        for (Class<?> type : List.of(Plain.class, NorthLocation.class, TwoLocations.class))
+        {
+            LOG.clear();
+            try (SeContainer container = start(null, new AddingExtension(), type))
+            {
+                assertEquals(List.of("[north, south, west]", "Location false", "Locations true"), LOG);
+                for (String location : List.of("north", "south", "west"))
+                {
+                    assertEquals(1, container.getBeanManager().getBeans(type, new LocationLiteral(location)).size());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void combinesRepeatableAnnotationsOfParameter()
+    {
+        try (SeContainer container = start(null, new AddingExtension(), LocationObserver.class))
+        {
+            var event = container.getBeanManager().getEvent();
+            event.select(Product.class, new LocationLiteral("north")).fire(new Product());
+            assertEquals(List.of(), LOG);
+            event.select(Product.class, new LocationLiteral("north"), new LocationLiteral("south")).fire(new Product());
+            assertEquals(List.of("observed"), LOG);
+        }
+    }
+
+    @Dependent
+    @Location("north")
+    public static class NorthLocation
+    {
+    }
+
+    @Dependent
+    public static class LocationObserver
+    {
+        public void observe(@Observes Product product)
+        {
+            LOG.add("observed");
+        }
+    }
+
+    public static class AddingExtension implements BuildCompatibleExtension
+    {
+        @Enhancement(types = {Plain.class, NorthLocation.class, TwoLocations.class})
+        public void add(ClassConfig config)
+        {
+            // Adding the same annotation again has no effect.
+            for (String location : List.of("north", "south", "west", "north"))
+            {
+                config.addAnnotation(new LocationLiteral(location));
+            }
+            LOG.add(config.info().repeatableAnnotation(Location.class).stream().map(a -> a.value().asString()).sorted().toList().toString());
+            LOG.add("Location " + config.info().hasAnnotation(Location.class));
+            LOG.add("Locations " + config.info().hasAnnotation(Locations.class));
+        }
+
+        @Enhancement(types = LocationObserver.class)
+        public void add(MethodConfig config)
+        {
+            config.parameters().forEach(p -> p.addAnnotation(new LocationLiteral("north")).addAnnotation(new LocationLiteral("south")));
+        }
+    }
+
     // Interceptors added by a portable extension
 
     @Test

@@ -20,6 +20,7 @@ package org.apache.webbeans.bce.model;
 
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Repeatable;
 import java.lang.reflect.Array;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationHandler;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.lang.model.AnnotationInfo;
 import jakarta.enterprise.lang.model.AnnotationMember;
@@ -62,6 +64,44 @@ public record ModelAnnotation(Class<? extends Annotation> type, Map<String, Anno
     public static List<AnnotationInfo> of(Collection<Annotation> annotations)
     {
         return annotations.stream().map(ModelAnnotation::of).toList();
+    }
+
+    /** Like the compiler, combine annotations of the same repeatable type in their container. */
+    static void add(Collection<Annotation> annotations, Annotation annotation)
+    {
+        Class<? extends Annotation> type = annotation.annotationType();
+        Repeatable repeatable = type.getAnnotation(Repeatable.class);
+        if (repeatable == null)
+        {
+            annotations.add(annotation);
+            return;
+        }
+
+        Annotation container = annotations.stream().filter(a -> a.annotationType() == repeatable.value()).findFirst().orElse(null);
+        List<Annotation> present = container == null ? annotations.stream().filter(a -> a.annotationType() == type).toList()
+                : ModelTarget.contained(container).toList();
+        if (annotations.contains(annotation) || present.contains(annotation))
+        {
+            return;
+        }
+        if (container == null && present.isEmpty())
+        {
+            annotations.add(annotation);
+            return;
+        }
+
+        Map<String, Object> values = new HashMap<>();
+        if (container != null)
+        {
+            ((ModelAnnotation) of(container)).members.forEach((name, member) -> values.put(name, ((Value) member).value()));
+            annotations.remove(container);
+        }
+        else
+        {
+            annotations.removeAll(present);
+        }
+        values.put(AnnotationMember.VALUE, Stream.concat(present.stream(), Stream.of(annotation)).toArray());
+        annotations.add(toAnnotation(OwbBuildServices.build(repeatable.value(), values)));
     }
 
     private static Value read(Method method, Annotation annotation)
