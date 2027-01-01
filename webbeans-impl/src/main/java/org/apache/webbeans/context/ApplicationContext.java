@@ -26,6 +26,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.spi.Contextual;
 
 import org.apache.webbeans.component.BuiltInOwbBean;
+import org.apache.webbeans.util.ExceptionUtil;
 
 /**
  * Application context implementation.
@@ -55,11 +56,13 @@ public class ApplicationContext extends AbstractContext
 
     /**
      * By default a Context destroys all it's Contextual Instances.
-     * But for the ApplicationContext we only need to destroy custom beans and _not_ Extensions and internal beans
+     * But for the ApplicationContext we only need to destroy custom beans and _not_ Extensions and internal beans.
+     * All of them get destroyed, even if some fail. The first failure is rethrown at the end.
      */
     @Override
     public void destroy()
     {
+        Throwable failure = null;
         Set<Contextual<?>> keySet = new HashSet<>(componentInstanceMap.keySet());
         for (Contextual<?> contextual: keySet)
         {
@@ -69,10 +72,22 @@ public class ApplicationContext extends AbstractContext
                 continue;
             }
 
-            destroyInstance(contextual);
+            try
+            {
+                destroyInstance(contextual);
+            }
+            catch (Throwable e)
+            {
+                failure = ExceptionUtil.collect(failure, e);
+            }
         }
 
         destroyed = true;
+
+        if (failure != null)
+        {
+            throw ExceptionUtil.throwAsRuntimeException(failure);
+        }
     }
 
     /**

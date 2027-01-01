@@ -57,6 +57,30 @@ public abstract class ExceptionUtil
     }
 
     /**
+     * Runs all given cleanup steps in order, even if some of them fail. The first failure is rethrown at the end.
+     */
+    public static void runAll(Runnable... steps)
+    {
+        Throwable failure = null;
+        for (Runnable step : steps)
+        {
+            try
+            {
+                step.run();
+            }
+            catch (Throwable e)
+            {
+                failure = collect(failure, e);
+            }
+        }
+
+        if (failure != null)
+        {
+            throw throwAsRuntimeException(failure);
+        }
+    }
+
+    /**
      * This is for debugging/logging purpose only!
      * @return The stack trace of the current Thread.
      */

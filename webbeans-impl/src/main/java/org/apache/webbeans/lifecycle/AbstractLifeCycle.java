@@ -36,6 +36,7 @@ import org.apache.webbeans.spi.ContainerLifecycle;
 import org.apache.webbeans.spi.ContextsService;
 import org.apache.webbeans.spi.JNDIService;
 import org.apache.webbeans.spi.ScannerService;
+import org.apache.webbeans.util.ExceptionUtil;
 import org.apache.webbeans.util.WebBeansConstants;
 import org.apache.webbeans.util.WebBeansUtil;
 
@@ -154,28 +155,30 @@ public abstract class AbstractLifeCycle implements ContainerLifecycle
 
         try
         {
-            //Sub-classes operations            
-            beforeStopApplication(endObject);
+            // a failing step must not skip the remaining cleanup
+            ExceptionUtil.runAll(
+                //Sub-classes operations
+                () -> beforeStopApplication(endObject),
 
-            //Fire shut down
-            beanManager.fireLifecycleEvent(new BeforeShutdownImpl());
+                //Fire shut down
+                () -> beanManager.fireLifecycleEvent(new BeforeShutdownImpl()),
 
-            contextsService.destroy(endObject);
+                () -> contextsService.destroy(endObject),
 
-            //Unbind BeanManager
-            jndiService.unbind(WebBeansConstants.WEB_BEANS_MANAGER_JNDI_NAME);
+                //Unbind BeanManager
+                () -> jndiService.unbind(WebBeansConstants.WEB_BEANS_MANAGER_JNDI_NAME),
 
-            //Free all plugin resources
-            webBeansContext.getPluginLoader().shutDown();
-            
-            //Clear extensions
-            webBeansContext.getExtensionLoader().clear();
-            
-            //After Stop
-            afterStopApplication(endObject);
+                //Free all plugin resources
+                () -> webBeansContext.getPluginLoader().shutDown(),
 
-            // Clear BeanManager
-            beanManager.clear();
+                //Clear extensions
+                () -> webBeansContext.getExtensionLoader().clear(),
+
+                //After Stop
+                () -> afterStopApplication(endObject),
+
+                // Clear BeanManager
+                () -> beanManager.clear());
         }
         catch (Exception e)
         {
