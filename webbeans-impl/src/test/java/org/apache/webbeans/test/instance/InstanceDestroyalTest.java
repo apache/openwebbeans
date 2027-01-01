@@ -42,6 +42,7 @@ import jakarta.enterprise.inject.Produces;
 import jakarta.enterprise.inject.TransientReference;
 import jakarta.enterprise.inject.literal.NamedLiteral;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
+import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.Extension;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -125,6 +126,34 @@ public class InstanceDestroyalTest extends AbstractUnitTest {
         resources.add(owner.resources.get());
         owners.destroy(owner);
         resources.forEach(resource -> Assert.assertEquals(1, resource.closed));
+    }
+
+    @Test
+    public void failingDestructionStillReleasesItsOwnDependents() {
+        addExtension(new Extension() {
+            void register(@Observes AfterBeanDiscovery event, BeanManager beanManager) {
+                event.<Product>addBean()
+                    .beanClass(Product.class)
+                    .types(Product.class)
+                    .scope(Dependent.class)
+                    .createWith(context -> new Product((Resource) beanManager.getReference(
+                        beanManager.resolve(beanManager.getBeans(Resource.class)), Resource.class, context)))
+                    .destroyWith((product, context) -> {
+                        throw new IllegalStateException("expected");
+                    });
+            }
+        });
+        startContainer(Owner.class, Resource.class, Shared.class);
+        Instance<Object> parent = getBeanManager().createInstance();
+        Product destroyed = parent.select(Product.class).get();
+        Assert.assertThrows(IllegalStateException.class, () -> parent.destroy(destroyed));
+        Assert.assertEquals(1, destroyed.resource.closed);
+
+        Instance<Owner> owners = parent.select(Owner.class);
+        Owner owner = owners.get();
+        Product released = owner.lookup.select(Product.class).get();
+        owners.destroy(owner);
+        Assert.assertEquals(1, released.resource.closed);
     }
 
     @Test
