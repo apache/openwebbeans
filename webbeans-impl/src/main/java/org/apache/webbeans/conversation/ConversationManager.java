@@ -168,14 +168,10 @@ public class ConversationManager
      */
     public boolean removeConversationFromStorage(ConversationContext conversationContext)
     {
-        Context sessionContext = webBeansContext.getContextsService().getCurrentContext(SessionScoped.class);
-        if (sessionContext != null)
-        {
-            Set<ConversationContext> sessionConversations = getSessionConversations(sessionContext, true);
-            return sessionConversations.remove(conversationContext);
-        }
-
-        return false;
+        // must not create a session only to remove something from it
+        Context sessionContext = webBeansContext.getContextsService().getCurrentContext(SessionScoped.class, false);
+        Set<ConversationContext> sessionConversations = getSessionConversations(sessionContext, false);
+        return sessionConversations != null && sessionConversations.remove(conversationContext);
     }
 
 

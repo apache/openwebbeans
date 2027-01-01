@@ -999,7 +999,13 @@ public class WebContextsService extends AbstractContextsService
         final ConversationContext context = state.conversationContext;
         try
         {
-            webBeansContext.getConversationManager().destroyConversationContext(context);
+            // not active anymore if it got destroyed with the session already
+            if (context.isActive())
+            {
+                // otherwise a propagated session would destroy it again at the end of the request
+                conversationManager.removeConversationFromStorage(context);
+                conversationManager.destroyConversationContext(context);
+            }
         }
         finally
         {

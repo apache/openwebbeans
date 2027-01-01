@@ -164,6 +164,84 @@ public class FailingLifecycleObserverTest extends AbstractUnitTest
         assertEvents("conversation destroyed", 1);
     }
 
+    @Test
+    public void invalidatedSessionFiresConversationEventsOnce()
+    {
+        final ServletRequestEvent event = startRequest();
+        getInstance(SessionBean.class).touch();
+        getInstance(Conversation.class).begin("first");
+        getInstance(ConversationBean.class).touch();
+
+        // same order as in WebBeansConfigurationHttpSessionListener#sessionDestroyed
+        service.endContext(SessionScoped.class, session);
+        service.endContext(ConversationScoped.class, session);
+        service.endContext(RequestScoped.class, event);
+
+        assertEvents("conversation before destroyed", 1);
+        assertEvents("conversation bean", 1);
+        assertEvents("conversation destroyed", 1);
+        assertEvents("session bean", 1);
+        assertEvents("session destroyed", 1);
+    }
+
+    @Test
+    public void immediatelyDestroyedSessionFiresConversationEventsOnce()
+    {
+        final ServletRequestEvent event = startRequest();
+        getInstance(SessionBean.class).touch();
+        getInstance(Conversation.class).begin("first");
+        getInstance(ConversationBean.class).touch();
+
+        // the request does not return an invalidated session anymore, so the session context is not kept until its end
+        ((SessionRequest) event.getServletRequest()).session = null;
+        service.endContext(SessionScoped.class, session);
+        assertEvents("session destroyed", 1);
+        service.endContext(ConversationScoped.class, session);
+        service.endContext(RequestScoped.class, event);
+
+        assertEvents("conversation before destroyed", 1);
+        assertEvents("conversation bean", 1);
+        assertEvents("conversation destroyed", 1);
+        assertEvents("session bean", 1);
+        assertEvents("session destroyed", 1);
+    }
+
+    @Test
+    public void invalidatedSessionStillDestroysOtherConversations()
+    {
+        startConversation("first");
+        final ServletRequestEvent event = startRequest();
+        getInstance(SessionBean.class).touch();
+        getInstance(Conversation.class).begin("second");
+        getInstance(ConversationBean.class).touch();
+
+        service.endContext(SessionScoped.class, session);
+        service.endContext(ConversationScoped.class, session);
+        service.endContext(RequestScoped.class, event);
+
+        assertEvents("conversation before destroyed", 2);
+        assertEvents("conversation bean", 2);
+        assertEvents("conversation destroyed", 2);
+    }
+
+    @Test
+    public void endingATransientConversationDoesNotCreateASession()
+    {
+        final ServletRequestEvent event = startRequest();
+        getInstance(ConversationBean.class).touch();
+
+        final SessionRequest request = (SessionRequest) event.getServletRequest();
+        request.session = null;
+        service.endContext(SessionScoped.class, session);
+        request.session = new MockHttpSession();
+        service.endContext(ConversationScoped.class, session);
+
+        assertNull(service.getSessionContext(false));
+        assertEvents("conversation destroyed", 1);
+        service.endContext(RequestScoped.class, event);
+        assertEvents("conversation destroyed", 1);
+    }
+
     private ServletRequestEvent startRequest()
     {
         final ServletRequestEvent event = new ServletRequestEvent(new MockServletContext(), new SessionRequest(session));
@@ -297,7 +375,7 @@ public class FailingLifecycleObserverTest extends AbstractUnitTest
     private static final class SessionRequest extends MockServletRequest
     {
         private final Map<String, Object> attributes = new HashMap<>();
-        private final HttpSession session;
+        private HttpSession session;
 
         private SessionRequest(final HttpSession session)
         {
