@@ -43,6 +43,7 @@ import jakarta.enterprise.inject.build.compatible.spi.SyntheticObserverBuilder;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.enterprise.inject.spi.DefinitionException;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.configurator.BeanConfigurator;
 import jakarta.enterprise.inject.spi.configurator.ObserverMethodConfigurator;
@@ -237,8 +238,16 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
             }
             if (scope == null)
             {
-                scope = stereotypes.stream().flatMap(s -> manager.getStereotypeDefinition(s).stream())
-                        .map(Annotation::annotationType).filter(manager::isScope).findFirst().orElse(Dependent.class);
+                Set<Class<? extends Annotation>> scopes = new HashSet<>();
+                Set<Class<? extends Annotation>> visited = new HashSet<>();
+                stereotypes.forEach(stereotype -> collectScopes(manager, stereotype, scopes, visited));
+                if (scopes.size() > 1)
+                {
+                    event.addDefinitionError(new DefinitionException("Synthetic bean " + implementation.getName()
+                            + " must declare a scope, its stereotypes have different default scopes: " + scopes));
+                    return;
+                }
+                scope = scopes.isEmpty() ? Dependent.class : scopes.iterator().next();
             }
             BeanConfigurator<T> bean = event.<T>addBean().beanClass(implementation).addType(Object.class)
                     .addTypes(types).qualifiers(qualifiers).scope(scope).stereotypes(stereotypes)
@@ -294,6 +303,28 @@ public final class SyntheticComponentsImpl implements SyntheticComponents
                 }
             });
             bean.destroyWith((instance, cc) -> cc.release());
+        }
+    }
+
+    // Stereotypes are transitive.
+    private static void collectScopes(BeanManager manager, Class<? extends Annotation> stereotype,
+                                      Set<Class<? extends Annotation>> scopes, Set<Class<? extends Annotation>> visited)
+    {
+        if (!visited.add(stereotype))
+        {
+            return;
+        }
+        for (Annotation annotation : manager.getStereotypeDefinition(stereotype))
+        {
+            Class<? extends Annotation> type = annotation.annotationType();
+            if (manager.isScope(type))
+            {
+                scopes.add(type);
+            }
+            else if (manager.isStereotype(type))
+            {
+                collectScopes(manager, type, scopes, visited);
+            }
         }
     }
 

@@ -46,6 +46,7 @@ import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.event.Reception;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.build.compatible.spi.BeanInfo;
 import jakarta.enterprise.inject.build.compatible.spi.BuildCompatibleExtension;
 import jakarta.enterprise.inject.build.compatible.spi.ClassConfig;
@@ -844,6 +845,87 @@ public class ExtensionEdgeCasesTest
             {
                 config.addAnnotation(Mark.class);
                 constructor.addAnnotation(Mark.class);
+            }
+        }
+    }
+
+    // Default scopes of stereotypes
+
+    @Test
+    public void defaultScopeOfStereotypes()
+    {
+        assertScope(Dependent.class, null, NoScope.class);
+        assertScope(ApplicationScoped.class, null, ApplicationStereotype.class);
+        assertScope(ApplicationScoped.class, null, NestedStereotype.class);
+        assertScope(ApplicationScoped.class, null, NestedStereotype.class, ApplicationStereotype.class, NoScope.class);
+        assertScope(Dependent.class, Dependent.class, NestedStereotype.class, RequestStereotype.class);
+    }
+
+    @Test
+    public void conflictingDefaultScopes()
+    {
+        assertThrows(DefinitionException.class, () -> assertScope(null, null, ApplicationStereotype.class, RequestStereotype.class));
+        clearFailedContainer();
+        assertThrows(DefinitionException.class, () -> assertScope(null, null, NestedStereotype.class, RequestStereotype.class));
+    }
+
+    @SafeVarargs
+    private void assertScope(Class<? extends Annotation> expected, Class<? extends Annotation> scope, Class<? extends Annotation>... stereotypes)
+    {
+        try (SeContainer container = start(null, new StereotypeExtension(scope, stereotypes)))
+        {
+            var manager = container.getBeanManager();
+            assertEquals(expected, manager.resolve(manager.getBeans(Product.class)).getScope());
+        }
+    }
+
+    @Stereotype
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface NoScope
+    {
+    }
+
+    @Stereotype
+    @ApplicationScoped
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface ApplicationStereotype
+    {
+    }
+
+    @Stereotype
+    @RequestScoped
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface RequestStereotype
+    {
+    }
+
+    @Stereotype
+    @ApplicationStereotype
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface NestedStereotype
+    {
+    }
+
+    public static class StereotypeExtension implements BuildCompatibleExtension
+    {
+        private final Class<? extends Annotation> scope;
+        private final List<Class<? extends Annotation>> stereotypes;
+
+        @SafeVarargs
+        StereotypeExtension(Class<? extends Annotation> scope, Class<? extends Annotation>... stereotypes)
+        {
+            this.scope = scope;
+            this.stereotypes = List.of(stereotypes);
+        }
+
+        @Synthesis
+        public void add(SyntheticComponents components)
+        {
+            SyntheticBeanBuilder<Product> builder = components.addBean(Product.class).type(Product.class).createWith(Creator.class);
+            stereotypes.forEach(builder::stereotype);
+            if (scope != null)
+            {
+                builder.scope(scope);
             }
         }
     }
