@@ -49,7 +49,6 @@ import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.InjectionException;
 import jakarta.enterprise.inject.Instance;
-import jakarta.enterprise.inject.Stereotype;
 import jakarta.enterprise.inject.Vetoed;
 import jakarta.enterprise.inject.spi.*;
 import jakarta.inject.Scope;
@@ -1003,15 +1002,8 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public Set<Annotation> getStereotypeDefinition(Class<? extends Annotation> stereotype)
     {
-        Annotation[] annotations = stereotype.getDeclaredAnnotations();
-        Set<Annotation> set = new HashSet<>();
-
-        if(stereotype.isAnnotationPresent(Stereotype.class))
-        {
-            Collections.addAll(set, annotations);
-        }
-
-        return set;
+        return isStereotype(stereotype)
+                ? webBeansContext.getAnnotationManager().getStereotypeDefinition(stereotype) : new HashSet<>();
     }
 
     @Override
@@ -1117,7 +1109,7 @@ public class BeanManagerImpl implements BeanManager, Referenceable
     @Override
     public boolean isStereotype(Class<? extends Annotation> annotationType)
     {
-        return AnnotationUtil.hasAnnotation(annotationType.getDeclaredAnnotations(), Stereotype.class);
+        return webBeansContext.getAnnotationManager().isStereoTypeAnnotation(annotationType);
     }
 
     @Override
@@ -1384,6 +1376,8 @@ public class BeanManagerImpl implements BeanManager, Referenceable
         if (!additionalScopes.contains(additionalScope))
         {
             additionalScopes.add(additionalScope);
+            // might have been looked up before it got registered
+            nonscopeAnnotations.remove(additionalScope.getScope());
         }
     }
 
