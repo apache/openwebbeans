@@ -33,6 +33,12 @@
 
     <dependencies>
 
+        <dependency>
+            <groupId>org.apache.openwebbeans</groupId>
+            <artifactId>openwebbeans-bce</artifactId>
+            <scope>test</scope>
+        </dependency>
+
         <!-- Those dependencies are required for standalone TCK testing -->
         <dependency>
             <groupId>jakarta.annotation</groupId>

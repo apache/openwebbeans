@@ -19,6 +19,8 @@
 package org.apache.webbeans.spi;
 
 import java.util.List;
+import java.util.ServiceLoader;
+import java.util.stream.Stream;
 
 /**
  * Decouples OpenWebBeans from the Service-Loader approach.
@@ -42,4 +44,18 @@ public interface LoaderService
      * @return all active implementations for the given service-type
      */
     <T> List<T> load(Class<T> serviceType, ClassLoader classLoader);
+
+    /**
+     * Discover providers so callers can inspect their types before instantiating them.
+     * Containers with custom discovery can override this independently of the eager load methods.
+     *
+     * @param serviceType service interface
+     * @param classLoader deployment class loader
+     * @param <T> service type
+     * @return providers in discovery order
+     */
+    default <T> Stream<ServiceLoader.Provider<T>> providers(Class<T> serviceType, ClassLoader classLoader)
+    {
+        return ServiceLoader.load(serviceType, classLoader).stream();
+    }
 }

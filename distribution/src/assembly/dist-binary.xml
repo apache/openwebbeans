@@ -91,6 +91,7 @@ under the License.
         <dependencySet>
             <outputDirectory>plugins</outputDirectory>
             <includes>
+                <include>org.apache.openwebbeans:openwebbeans-bce</include>
                 <include>org.apache.openwebbeans:openwebbeans-jsf</include>
                 <include>org.apache.openwebbeans:openwebbeans-jms</include>
                 <include>org.apache.openwebbeans:openwebbeans-ejb</include>

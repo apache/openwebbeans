@@ -171,6 +171,18 @@ public class AnnotatedTypeImpl<X>
         return getState().methods;
     }
 
+    /** Add explicitly configured interface methods without changing the shared interface metadata. */
+    public List<AnnotatedMethodImpl<X>> addInterfaceMethods(Set<Method> methods)
+    {
+        List<AnnotatedMethodImpl<X>> added = methods.stream()
+                .map(method -> new AnnotatedMethodImpl<>(getWebBeansContext(), method, this)).toList();
+        State current = getState();
+        Set<AnnotatedMethod<? super X>> extended = new HashSet<>(current.methods);
+        extended.addAll(added);
+        current.methods = Collections.unmodifiableSet(extended);
+        return added;
+    }
+
     @Override
     protected Class<?> getOwningClass()
     {
@@ -249,7 +261,7 @@ public class AnnotatedTypeImpl<X>
         /**
          * Methods
          */
-        private final Set<AnnotatedMethod<? super X>> methods;
+        private Set<AnnotatedMethod<? super X>> methods;
 
         private State()
         {
