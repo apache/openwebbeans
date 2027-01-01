@@ -77,7 +77,13 @@ public final class InvokerImpl<X> implements Invoker<X, Object>
         CreationalContext<?> context = manager.createCreationalContext(bean);
         try
         {
-            Object receiver = instanceLookup ? manager.getReference(bean, instanceLookupType, context) : instance;
+            Object receiver = instance;
+            if (instanceLookup)
+            {
+                // A longer-lived receiver must keep its own dependent objects after this invocation.
+                receiver = manager.getReference(bean, instanceLookupType,
+                        bean.isDependent() ? context : manager.createCreationalContext(bean));
+            }
             // CDI 4.1 section 10.2.1 requires ignoring excess arguments, including for no-arg methods.
             Object[] args = new Object[count];
             for (int i = 0; i < count; i++)

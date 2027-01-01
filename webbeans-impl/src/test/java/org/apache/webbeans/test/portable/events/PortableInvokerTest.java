@@ -31,6 +31,8 @@ import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessManagedBean;
 import jakarta.enterprise.invoke.Invoker;
 import jakarta.enterprise.invoke.InvokerBuilder;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 import org.apache.webbeans.test.AbstractUnitTest;
@@ -39,6 +41,7 @@ import org.apache.webbeans.test.util.differentPackage.MyOtherPackageSubClass;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -48,6 +51,7 @@ public class PortableInvokerTest extends AbstractUnitTest
     @Test
     public void invokeInterfaceMethodWithLookups() throws Exception
     {
+        Service.destroyedCount = 0;
         Argument.destroyedCount = 0;
         Invokers extension = new Invokers();
         addExtension(extension);
@@ -55,10 +59,40 @@ public class PortableInvokerTest extends AbstractUnitTest
 
         Argument result = (Argument) extension.invoker.invoke(null, new Object[]{null, null, "excess"});
         assertTrue(result.destroyed);
+        assertEquals(1, Service.destroyedCount);
 
         IOException failure = new IOException();
         assertSame(failure, assertThrows(IOException.class, () -> extension.invoker.invoke(null, new Object[]{null, failure})));
         assertEquals(2, Argument.destroyedCount);
+        assertEquals(2, Service.destroyedCount);
+    }
+
+    @Test
+    public void singletonKeepsItsDependencyUntilShutdown() throws Exception
+    {
+        Argument.destroyedCount = 0;
+        Invokers extension = new Invokers();
+        addExtension(extension);
+        startContainer(SingletonService.class, Argument.class);
+        Argument dependency = (Argument) extension.invoker.invoke(null, new Object[2]);
+        assertFalse(dependency.destroyed);
+        assertEquals(1, Argument.destroyedCount); // Only the argument passed to call().
+        shutDownContainer();
+        assertTrue(dependency.destroyed);
+        assertEquals(2, Argument.destroyedCount);
+    }
+
+    @Singleton
+    public static class SingletonService extends Service
+    {
+        @Inject
+        Argument dependency;
+
+        @Override
+        public Argument call(Argument argument, IOException failure)
+        {
+            return dependency;
+        }
     }
 
     @Test
@@ -181,6 +215,14 @@ public class PortableInvokerTest extends AbstractUnitTest
     @Dependent
     public static class Service implements Contract
     {
+        private static int destroyedCount;
+
+        @PreDestroy
+        void destroy()
+        {
+            destroyedCount++;
+        }
+
         @Override
         public Argument call(Argument argument, IOException failure) throws IOException
         {
