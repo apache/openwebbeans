@@ -60,6 +60,31 @@ public abstract class AbstractProxyFactory
      */
     public static final int MODIFIER_VARARGS = 0x00000080;
 
+    /**
+     * This is needed as the Modifier#BRIDGE is not (yet) public. Must be preserved when a proxy
+     * re-declares a JVM bridge method: overload resolution e.g. in Expression Language
+     * implementations relies on {@link Method#isBridge()} to disambiguate overloaded methods.
+     * Note that the bitcode is the same as Modifier#VOLATILE.
+     * But 'bridge' is only for methods, whereas 'volatile' is only for fields.
+     */
+    public static final int MODIFIER_BRIDGE = 0x00000040;
+
+    /**
+     * This is needed as the Modifier#SYNTHETIC is not (yet) public.
+     * JVM bridge methods carry ACC_BRIDGE | ACC_SYNTHETIC, so keep both on re-declared methods.
+     */
+    public static final int MODIFIER_SYNTHETIC = 0x00001000;
+
+    /**
+     * The method modifiers a generated proxy keeps when re-declaring a method of the proxied class;
+     * everything else (e.g. ABSTRACT, SYNCHRONIZED, NATIVE) must not appear on a generated
+     * delegation method. ACC_BRIDGE / ACC_SYNTHETIC are preserved so that overload resolution
+     * (e.g. jakarta.el MethodExpressions on proxied beans) can still detect re-declared JVM bridge
+     * methods via {@link Method#isBridge()}.
+     */
+    public static final int PROXYABLE_METHOD_MODIFIERS =
+            Modifier.PUBLIC | Modifier.PROTECTED | MODIFIER_VARARGS | MODIFIER_BRIDGE | MODIFIER_SYNTHETIC;
+
     protected final Unsafe unsafe;
 
     private final DefiningClassService definingService;
@@ -364,6 +389,8 @@ public abstract class AbstractProxyFactory
         return unsafe.unsafeNewInstance(proxyClass);
     }
 
+    private static final Method[] NO_METHODS = new Method[0];
+
     private Method[] sortOutDuplicateMethods(Method[] methods)
     {
         if (methods == null || methods.length == 0)
@@ -432,10 +459,9 @@ public abstract class AbstractProxyFactory
         createConstructor(cw, proxyClassFileName, classToProxy, classFileName, constructor);
 
 
-        if (nonInterceptedMethods != null)
-        {
-            delegateNonInterceptedMethods(classLoader, cw, proxyClassFileName, classToProxy, nonInterceptedMethods);
-        }
+        // also without methods: a factory may still generate some, e.g. toString() for interfaces
+        delegateNonInterceptedMethods(classLoader, cw, proxyClassFileName, classToProxy,
+                nonInterceptedMethods != null ? nonInterceptedMethods : NO_METHODS);
 
         if (interceptedMethods != null)
         {
@@ -472,12 +498,26 @@ public abstract class AbstractProxyFactory
 
 
 
-    protected boolean unproxyableMethod(Method delegatedMethod)
+    /**
+     * Methods that must not be proxied (excluding the {@link Method#isBridge()} rule).
+     * When a caller uses {@link org.apache.webbeans.util.ClassUtil#getNonPrivateMethods(Class, boolean, boolean)} with
+     * {@code includeJvmBridgeMethods == true}, use this for filtering — not {@link #unproxyableMethod}, which also skips
+     * all bridge methods for the common case where {@link org.apache.webbeans.util.ClassUtil#getNonPrivateMethods(Class, boolean)} omits them.
+     */
+    protected boolean unproxyableMethodExceptBridge(Method delegatedMethod)
     {
         int modifiers = delegatedMethod.getModifiers();
 
         return (modifiers & (Modifier.PRIVATE | Modifier.STATIC | Modifier.FINAL | Modifier.NATIVE)) > 0 ||
-               "finalize".equals(delegatedMethod.getName()) || delegatedMethod.isBridge();
+               "finalize".equals(delegatedMethod.getName());
+    }
+
+    /**
+     * For method lists that omit JVM bridges (usual {@link org.apache.webbeans.util.ClassUtil#getNonPrivateMethods(Class, boolean)}).
+     */
+    protected boolean unproxyableMethod(Method delegatedMethod)
+    {
+        return unproxyableMethodExceptBridge(delegatedMethod) || delegatedMethod.isBridge();
     }
 
     /**
