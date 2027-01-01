@@ -18,6 +18,7 @@
  */
 package org.apache.webbeans.util;
 
+import java.lang.reflect.Array;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Set;
@@ -71,14 +72,19 @@ public class SingleItemSet<T> implements Set<T>
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T1> T1[] toArray(T1[] a)
     {
-        if (a.length > 0)
+        if (a.length == 0)
         {
-            a[0] = (T1) instance;
-            return a;
+            a = (T1[]) Array.newInstance(a.getClass().getComponentType(), 1);
         }
-        return (T1[]) toArray();
+        a[0] = (T1) instance;
+        if (a.length > 1)
+        {
+            a[1] = null;
+        }
+        return a;
     }
 
     @Override
