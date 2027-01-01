@@ -18,6 +18,7 @@
  */
 package org.apache.webbeans.util;
 
+import java.lang.reflect.Array;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Set;
@@ -76,7 +77,7 @@ public class SingleItemSet<T> implements Set<T>
     {
         if (a.length == 0)
         {
-            a = (T1[]) java.lang.reflect.Array.newInstance(a.getClass().getComponentType(), 1);
+            a = (T1[]) Array.newInstance(a.getClass().getComponentType(), 1);
         }
         a[0] = (T1) instance;
         if (a.length > 1)
@@ -158,4 +159,3 @@ public class SingleItemSet<T> implements Set<T>
         }
     }
 }
-
