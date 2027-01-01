@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import jakarta.annotation.Priority;
 import jakarta.enterprise.inject.build.compatible.spi.BeanInfo;
@@ -93,7 +94,7 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
     {
         for (Method method : extension.getClass().getMethods())
         {
-            if (method.isSynthetic() || Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class || method.getTypeParameters().length > 0)
+            if (!isDeclared(method) || Modifier.isStatic(method.getModifiers()) || method.getReturnType() != void.class || method.getTypeParameters().length > 0)
             {
                 continue;
             }
@@ -106,6 +107,46 @@ record ExtensionMethod(BuildCompatibleExtension extension, Method method, Class<
                 }
             }
         }
+    }
+
+    /**
+     * A public class inherits the public methods of a package-private class through bridges, and reflection returns only those.
+     * All other bridges belong to a method which the class declares itself.
+     */
+    private static boolean isDeclared(Method method)
+    {
+        if (!method.isSynthetic())
+        {
+            return true;
+        }
+        if (!method.isBridge())
+        {
+            return false;
+        }
+        for (Class<?> type = method.getDeclaringClass().getSuperclass(); type != null; type = type.getSuperclass())
+        {
+            for (Method inherited : type.getDeclaredMethods())
+            {
+                if (!inherited.isBridge() && inherited.getName().equals(method.getName()) && inherited.getReturnType() == method.getReturnType()
+                        && Arrays.equals(inherited.getParameterTypes(), method.getParameterTypes()))
+                {
+                    return inherited.getTypeParameters().length == 0 && !isOverridden(inherited, method.getDeclaringClass());
+                }
+            }
+        }
+        return false;
+    }
+
+    // Only a method with a type variable of its class can be overridden with other parameter types.
+    private static boolean isOverridden(Method inherited, Class<?> type)
+    {
+        if (Arrays.equals(inherited.getGenericParameterTypes(), inherited.getParameterTypes()))
+        {
+            return false;
+        }
+        return Arrays.stream(type.getDeclaredMethods()).filter(m -> !m.isBridge() && m.getName().equals(inherited.getName()))
+                .map(Method::getParameterTypes).filter(types -> types.length == inherited.getParameterCount())
+                .anyMatch(types -> IntStream.range(0, types.length).allMatch(i -> inherited.getParameterTypes()[i].isAssignableFrom(types[i])));
     }
 
     private static Class<?> validate(Method method, Class<? extends Annotation> phase)

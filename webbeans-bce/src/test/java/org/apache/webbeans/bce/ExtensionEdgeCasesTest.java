@@ -930,6 +930,108 @@ public class ExtensionEdgeCasesTest
         }
     }
 
+    // Inherited extension methods
+
+    @Test
+    public void inheritsMethodsOfPackagePrivateClass()
+    {
+        start(null, new InheritingExtension(), Plain.class).close();
+        // registerBean(InterceptorInfo) is an overload, it does not replace the inherited method.
+        assertEquals(List.of("bean Plain", "validated"), LOG);
+    }
+
+    @Test
+    public void callsOverriddenGenericMethodOnce()
+    {
+        start(null, new OverridingExtension(), Plain.class).close();
+        assertEquals(List.of("overridden Plain"), LOG);
+    }
+
+    @Test
+    public void ignoresInheritedMethodsWithTypeParameters()
+    {
+        start(null, new TypeParameterExtension(), Plain.class).close();
+        assertEquals(List.of(), LOG);
+    }
+
+    abstract static class PackagePrivateExtension implements BuildCompatibleExtension
+    {
+        @Registration(types = Plain.class)
+        public void registerBean(BeanInfo bean)
+        {
+            LOG.add("bean " + bean.declaringClass().simpleName());
+        }
+
+        @Validation
+        public void validate(Messages messages)
+        {
+            LOG.add("validated");
+        }
+    }
+
+    abstract static class IntermediateExtension extends PackagePrivateExtension
+    {
+    }
+
+    public static class InheritingExtension extends IntermediateExtension
+    {
+        @Registration(types = Plain.class)
+        public void registerBean(InterceptorInfo interceptor)
+        {
+            LOG.add("interceptor");
+        }
+    }
+
+    abstract static class GenericExtension<T extends BeanInfo> implements BuildCompatibleExtension
+    {
+        @Registration(types = {Plain.class, AddedInterceptor.class})
+        public void registerBean(T bean)
+        {
+            LOG.add("generic");
+        }
+    }
+
+    public static class OverridingExtension extends GenericExtension<BeanInfo>
+    {
+        @Override
+        @Registration(types = Plain.class)
+        public void registerBean(BeanInfo bean)
+        {
+            LOG.add("overridden " + bean.declaringClass().simpleName());
+        }
+    }
+
+    @Test
+    public void ignoresBridgeOfOverriddenMethod()
+    {
+        // The bridge accepts any BeanInfo, but the extension only asks for interceptors.
+        start(new InterceptorExtension(), new NarrowingExtension(), Plain.class).close();
+        assertEquals(List.of("interceptor"), LOG);
+    }
+
+    public static class NarrowingExtension extends GenericExtension<InterceptorInfo>
+    {
+        @Override
+        @Registration(types = {Plain.class, AddedInterceptor.class})
+        public void registerBean(InterceptorInfo interceptor)
+        {
+            LOG.add("interceptor");
+        }
+    }
+
+    abstract static class TypeParameterBase implements BuildCompatibleExtension
+    {
+        @Validation
+        public <T> void validate(Messages messages)
+        {
+            LOG.add("validated");
+        }
+    }
+
+    public static class TypeParameterExtension extends TypeParameterBase
+    {
+    }
+
     // Interceptors added by a portable extension
 
     @Test
