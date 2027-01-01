@@ -93,9 +93,6 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
 
     private WebBeansContext webBeansContext;
 
-    /** The Instance this one got selected from or {@code null} */
-    private transient InstanceImpl<?> parent;
-
     /**
      * The dependent objects obtained from this Instance or any selection of it, shared by the whole tree of selections.
      * Different producers might return the same object, thus there is one entry per bean. Guarded by itself.
@@ -114,14 +111,13 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
      */
     public InstanceImpl(Type injectionClazz, InjectionPoint injectionPoint, WebBeansContext webBeansContext, Annotation... qualifiers)
     {
-        this(null, injectionClazz, injectionPoint, webBeansContext, qualifiers);
+        this(new IdentityHashMap<>(1), injectionClazz, injectionPoint, webBeansContext, qualifiers);
     }
 
-    private InstanceImpl(InstanceImpl<?> parent, Type injectionClazz, InjectionPoint injectionPoint,
+    private InstanceImpl(Map<Object, List<DependentObject>> dependents, Type injectionClazz, InjectionPoint injectionPoint,
                          WebBeansContext webBeansContext, Annotation... qualifiers)
     {
-        this.parent = parent;
-        dependents = parent == null ? new IdentityHashMap<>(1) : parent.dependents;
+        this.dependents = dependents;
         this.injectionClazz = injectionClazz;
         this.injectionPoint = injectionPoint;
 
@@ -239,7 +235,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
                 qualifierAnnotations.toArray(new Annotation[0]) :
                 concatenateQualifiers(qualifiers);
         return new InstanceImpl<>(
-            this, injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
+            dependents, injectionClazz, injectionPoint == null ? null : new InstanceInjectionPoint(injectionPoint, newQualifiersArray),
             webBeansContext, newQualifiersArray);
     }
 
@@ -265,7 +261,7 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
             : qualifierAnnotations.toArray(new Annotation[0]);
         final InjectionPoint nextInjectionPoint = injectionPoint == null ? null
             : new InstanceInjectionPoint(injectionPoint, effectiveQualifiers, instanceTypeOverrideForSelectClass(injectionPoint, sub));
-        return new InstanceImpl<>(this, sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
+        return new InstanceImpl<>(dependents, sub, nextInjectionPoint, webBeansContext, effectiveQualifiers);
     }
 
     /**
@@ -485,25 +481,18 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
     }
 
     /**
-     * Destroys all remaining dependent objects obtained from this Instance or any selection of it.
+     * Destroys all remaining dependent objects of the whole tree of selections.
      */
     public void release()
     {
-        Map<Object, List<DependentObject>> released = new IdentityHashMap<>();
+        Map<Object, List<DependentObject>> released;
         synchronized (dependents)
         {
-            dependents.forEach((instance, candidates) ->
-            {
-                List<DependentObject> owned = candidates.stream()
-                    .filter(candidate -> isSameOrSelection(candidate.origin))
-                    .collect(Collectors.toList());
-                candidates.removeAll(owned);
-                released.put(instance, owned);
-            });
-            dependents.values().removeIf(List::isEmpty);
+            released = new IdentityHashMap<>(dependents);
+            dependents.clear();
         }
         // destroying invokes user code which might use this Instance again
-        released.forEach((instance, owned) -> owned.forEach(dependent ->
+        released.forEach((instance, candidates) -> candidates.forEach(dependent ->
         {
             try
             {
@@ -515,18 +504,6 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
                 logger.log(Level.SEVERE, WebBeansLoggerFacade.constructMessage(OWBLogConst.FATAL_0001, dependent.contextual), e);
             }
         }));
-    }
-
-    private boolean isSameOrSelection(InstanceImpl<?> instance)
-    {
-        for (InstanceImpl<?> current = instance; current != null; current = current.parent)
-        {
-            if (current == this)
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static final class DependentObject
@@ -544,11 +521,17 @@ public class InstanceImpl<T> implements Instance<T>, Serializable
         @SuppressWarnings("unchecked")
         private void destroy(Object instance)
         {
-            if (contextual != null)
+            try
             {
-                ((Contextual<Object>) contextual).destroy(instance, (CreationalContextImpl<Object>) creationalContexts.get(0));
+                if (contextual != null)
+                {
+                    ((Contextual<Object>) contextual).destroy(instance, (CreationalContextImpl<Object>) creationalContexts.get(0));
+                }
             }
-            creationalContexts.forEach(CreationalContextImpl::release);
+            finally
+            {
+                creationalContexts.forEach(CreationalContextImpl::release);
+            }
         }
     }
 
