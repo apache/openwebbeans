@@ -37,6 +37,7 @@ import org.apache.webbeans.conversation.ConversationImpl;
 import org.apache.webbeans.conversation.ConversationManager;
 import org.apache.webbeans.event.NotificationManager;
 import org.apache.webbeans.spi.ContextsService;
+import org.apache.webbeans.util.ExceptionUtil;
 
 public abstract class AbstractContextsService implements ContextsService
 {
@@ -138,6 +139,7 @@ public abstract class AbstractContextsService implements ContextsService
      */
     public void destroyOutdatedConversations(ConversationContext currentConversationContext)
     {
+        Throwable failure = null;
         ConversationManager conversationManager = null;
         Context sessionContext = getCurrentContext(SessionScoped.class, false);
         if (sessionContext != null && sessionContext.isActive())
@@ -154,7 +156,14 @@ public abstract class AbstractContextsService implements ContextsService
                     ConversationImpl conv = conversationContext.getConversation();
                     if (conversationManager.conversationTimedOut(conv))
                     {
-                        conversationManager.destroyConversationContext(conversationContext);
+                        try
+                        {
+                            conversationManager.destroyConversationContext(conversationContext);
+                        }
+                        catch (RuntimeException | Error e)
+                        {
+                            failure = ExceptionUtil.collect(failure, e);
+                        }
                         convIt.remove();
                     }
                 }
@@ -170,8 +179,20 @@ public abstract class AbstractContextsService implements ContextsService
             if (currentConversationContext.getConversation().isTransient())
             {
                 conversationManager = conversationManager != null ? conversationManager : webBeansContext.getConversationManager();
-                conversationManager.destroyConversationContext(currentConversationContext);
+                try
+                {
+                    conversationManager.destroyConversationContext(currentConversationContext);
+                }
+                catch (RuntimeException | Error e)
+                {
+                    failure = ExceptionUtil.collect(failure, e);
+                }
             }
+        }
+
+        if (failure != null)
+        {
+            throw ExceptionUtil.throwAsRuntimeException(failure);
         }
     }
 

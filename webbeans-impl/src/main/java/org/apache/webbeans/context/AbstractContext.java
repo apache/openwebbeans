@@ -38,6 +38,7 @@ import jakarta.enterprise.context.spi.CreationalContext;
 import org.apache.webbeans.container.SerializableBean;
 import org.apache.webbeans.container.SerializableBeanVault;
 import org.apache.webbeans.context.creational.BeanInstanceBag;
+import org.apache.webbeans.util.ExceptionUtil;
 
 /**
  * Abstract implementation of the {@link jakarta.enterprise.context.spi.Context} interfaces.
@@ -203,21 +204,40 @@ public abstract class AbstractContext implements AlterableContext, Serializable
     private <T> void destroyInstance(Contextual<T> component, T instance, CreationalContext<T> creationalContext)
     {
         //Destroy component
-        component.destroy(instance,creationalContext);
-        componentInstanceMap.remove(component);
+        try
+        {
+            component.destroy(instance,creationalContext);
+        }
+        finally
+        {
+            componentInstanceMap.remove(component);
+        }
     }
     
     /**
-     * {@inheritDoc}
+     * Destroys all instances, even if the destruction of some of them fails. The first failure is rethrown at the end.
      */
     public void destroy()
     {
+        Throwable failure = null;
         Set<Contextual<?>> keySet = new HashSet<>(componentInstanceMap.keySet());
         for (Contextual<?> contextual: keySet)
         {
-            destroyInstance(contextual);
+            try
+            {
+                destroyInstance(contextual);
+            }
+            catch (RuntimeException | Error e)
+            {
+                failure = ExceptionUtil.collect(failure, e);
+            }
         }
         setActive(false);
+
+        if (failure != null)
+        {
+            throw ExceptionUtil.throwAsRuntimeException(failure);
+        }
     }
 
     /**

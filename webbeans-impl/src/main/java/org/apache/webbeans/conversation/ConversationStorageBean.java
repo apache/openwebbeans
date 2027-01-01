@@ -33,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.context.ConversationContext;
+import org.apache.webbeans.util.ExceptionUtil;
 
 
 /**
@@ -68,9 +69,22 @@ public class ConversationStorageBean implements Bean<Set<ConversationContext>>, 
         }
 
         ConversationManager conversationManager = webBeansContext.getConversationManager();
+        Throwable failure = null;
         for (ConversationContext conversationContext : instance)
         {
-            conversationManager.destroyConversationContext(conversationContext);
+            try
+            {
+                conversationManager.destroyConversationContext(conversationContext);
+            }
+            catch (RuntimeException | Error e)
+            {
+                failure = ExceptionUtil.collect(failure, e);
+            }
+        }
+
+        if (failure != null)
+        {
+            throw ExceptionUtil.throwAsRuntimeException(failure);
         }
     }
 

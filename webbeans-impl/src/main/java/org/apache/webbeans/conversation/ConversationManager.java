@@ -222,16 +222,27 @@ public class ConversationManager
     /**
      * Destroy the given ConversationContext and fire the proper
      * &#064;Destroyed event with the correct payload.
+     * The context is destroyed even if an observer fails.
      */
     public void destroyConversationContext(ConversationContext ctx)
     {
-        webBeansContext.getBeanManagerImpl().fireEvent(
-                getLifecycleEventPayload(ctx), BeforeDestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
-
-        ctx.destroy();
-
-        webBeansContext.getBeanManagerImpl().fireEvent(
-            getLifecycleEventPayload(ctx), DestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+        try
+        {
+            webBeansContext.getBeanManagerImpl().fireEvent(
+                    getLifecycleEventPayload(ctx), BeforeDestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+        }
+        finally
+        {
+            try
+            {
+                ctx.destroy();
+            }
+            finally
+            {
+                webBeansContext.getBeanManagerImpl().fireEvent(
+                    getLifecycleEventPayload(ctx), DestroyedLiteral.INSTANCE_CONVERSATION_SCOPED);
+            }
+        }
     }
 
     public Object getLifecycleEventPayload(ConversationContext ctx)
