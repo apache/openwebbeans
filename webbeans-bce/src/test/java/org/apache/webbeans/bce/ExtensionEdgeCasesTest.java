@@ -1032,6 +1032,61 @@ public class ExtensionEdgeCasesTest
     {
     }
 
+    // Members inherited from interfaces
+
+    @Test
+    public void filtersByAnnotationOfInterfaceMember()
+    {
+        start(null, new MemberFilterExtension(), MarkedMethodBean.class, MarkedParameterBean.class, MarkedInterfaceBean.class, Plain.class).close();
+        // An annotation of the interface itself is not inherited.
+        assertEquals(Set.of("MarkedMethodBean", "MarkedParameterBean"), Set.copyOf(LOG));
+    }
+
+    public interface MarkedMethod
+    {
+        @Mark
+        default void method()
+        {
+        }
+    }
+
+    public interface MarkedParameter
+    {
+        default void method(@Mark String parameter)
+        {
+        }
+    }
+
+    @Mark
+    public interface MarkedInterface
+    {
+    }
+
+    @Dependent
+    public static class MarkedMethodBean implements MarkedMethod
+    {
+    }
+
+    @Dependent
+    public static class MarkedParameterBean implements MarkedParameter
+    {
+    }
+
+    @Dependent
+    public static class MarkedInterfaceBean implements MarkedInterface
+    {
+    }
+
+    public static class MemberFilterExtension implements BuildCompatibleExtension
+    {
+        @Enhancement(types = {MarkedMethodBean.class, MarkedParameterBean.class, MarkedInterfaceBean.class, Plain.class},
+                withAnnotations = Mark.class)
+        public void filtered(ClassInfo info)
+        {
+            LOG.add(info.simpleName());
+        }
+    }
+
     // Interceptors added by a portable extension
 
     @Test

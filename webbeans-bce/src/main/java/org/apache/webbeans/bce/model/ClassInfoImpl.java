@@ -214,8 +214,12 @@ public final class ClassInfoImpl extends Declaration<Class<?>> implements ClassI
     public boolean matches(Collection<Class<? extends Annotation>> filter)
     {
         Set<Class<? extends Annotation>> used = new HashSet<>();
-        // A change by an earlier callback leaves only the container of a repeated annotation.
-        metadata.values().stream().flatMap(Collection::stream).flatMap(a -> Stream.concat(Stream.of(a), ModelTarget.contained(a)))
+        // Use the members of the language model. OWB does not know those inherited from interfaces.
+        Stream<DeclarationInfo> callables = Stream.concat(constructors().stream(), methods().stream())
+                .flatMap(m -> Stream.concat(Stream.of(m), m.parameters().stream()));
+        Stream.concat(Stream.concat(Stream.of(this), fields().stream()), callables)
+                .flatMap(d -> ((Declaration<?>) d).javaAnnotations().stream())
+                .flatMap(a -> Stream.concat(Stream.of(a), ModelTarget.contained(a)))
                 .forEach(a -> collectAnnotations(a.annotationType(), used));
         return filter.stream().anyMatch(f -> f == Annotation.class ? !used.isEmpty() : used.contains(f));
     }
