@@ -97,6 +97,7 @@ import jakarta.enterprise.inject.Model;
 import jakarta.enterprise.inject.UnproxyableResolutionException;
 import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.enterprise.inject.spi.AnnotatedField;
+import jakarta.enterprise.inject.spi.AnnotatedMember;
 import jakarta.enterprise.inject.spi.AnnotatedMethod;
 import jakarta.enterprise.inject.spi.AnnotatedType;
 import jakarta.enterprise.inject.spi.Bean;
@@ -108,6 +109,7 @@ import jakarta.enterprise.inject.spi.ObserverMethod;
 import jakarta.enterprise.inject.spi.Producer;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
@@ -2180,9 +2182,11 @@ public class BeansDeployer
                     }
                 }
 
+                // the same methods the producer beans got created from
+                Set<AnnotatedMethod<? super T>> beanMethods = webBeansContext.getAnnotatedElementFactory().getFilteredAnnotatedMethods(beanAnnotatedType);
                 for(ProducerMethodBean<?> producerMethod : producerMethods)
                 {
-                    AnnotatedMethod<?> method = webBeansContext.getAnnotatedElementFactory().newAnnotatedMethod(producerMethod.getCreatorMethod(), annotatedType);
+                    AnnotatedMethod<?> method = findAnnotatedMember(beanMethods, producerMethod.getCreatorMethod());
                     webBeansContext.getWebBeansUtil().inspectDeploymentErrorStack("There are errors that are added by ProcessProducer event observers for "
                             + "ProducerMethods. Look at logs for further details");
 
@@ -2197,10 +2201,7 @@ public class BeansDeployer
                     webBeansContext.getWebBeansUtil().inspectDeploymentErrorStack("There are errors that are added by ProcessProducer event observers for"
                             + " ProducerFields. Look at logs for further details");
 
-                    annotatedFields.put(producerField,
-                            webBeansContext.getAnnotatedElementFactory().newAnnotatedField(
-                                    producerField.getCreatorField(),
-                                    webBeansContext.getAnnotatedElementFactory().newAnnotatedType(producerField.getBeanClass())));
+                    annotatedFields.put(producerField, findAnnotatedMember(beanAnnotatedType.getFields(), producerField.getCreatorField()));
                 }
 
                 Map<ObserverMethod<?>,AnnotatedMethod<?>> observerMethodsMap =
@@ -2250,6 +2251,21 @@ public class BeansDeployer
                 }
             }
         }
+    }
+
+    /**
+     * Finds the annotated member of an AnnotatedType, including all the changes made by extensions.
+     */
+    private static <M extends AnnotatedMember<?>> M findAnnotatedMember(Set<M> annotatedMembers, Member javaMember)
+    {
+        for (M annotatedMember : annotatedMembers)
+        {
+            if (annotatedMember.getJavaMember().equals(javaMember))
+            {
+                return annotatedMember;
+            }
+        }
+        throw new IllegalArgumentException("No annotated member found for " + javaMember);
     }
 
     /**
