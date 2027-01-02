@@ -25,8 +25,10 @@ import jakarta.enterprise.event.Reception;
 import jakarta.enterprise.event.TransactionPhase;
 import jakarta.enterprise.inject.spi.AnnotatedMethod;
 import jakarta.enterprise.inject.spi.AnnotatedParameter;
+import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.EventContext;
 import jakarta.enterprise.inject.spi.Extension;
+import jakarta.enterprise.inject.spi.InjectionPoint;
 import jakarta.enterprise.inject.spi.ObserverMethod;
 import jakarta.enterprise.inject.spi.configurator.ObserverMethodConfigurator;
 import java.lang.annotation.Annotation;
@@ -35,14 +37,17 @@ import java.lang.reflect.Parameter;
 import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.apache.webbeans.component.AbstractOwbBean;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.container.BeanManagerImpl;
 import org.apache.webbeans.event.EventContextImpl;
+import org.apache.webbeans.event.OwbObserverMethod;
 import org.apache.webbeans.exception.WebBeansDeploymentException;
 import org.apache.webbeans.exception.WebBeansException;
 
@@ -306,8 +311,34 @@ public class ObserverMethodConfiguratorImpl<T> implements ObserverMethodConfigur
         return extension;
     }
 
-    public class ConfiguredObserverMethod<T> implements ObserverMethod<T>
+    public class ConfiguredObserverMethod<T> implements OwbObserverMethod<T>
     {
+        /**
+         * @return the owner of the original observer method or {@code null} for synthetic observers
+         */
+        @Override
+        public AbstractOwbBean<?> getOwnerBean()
+        {
+            return originalObserverMethod instanceof OwbObserverMethod
+                ? ((OwbObserverMethod<?>) originalObserverMethod).getOwnerBean()
+                : null;
+        }
+
+        @Override
+        public Bean<?> getDeclaringBean()
+        {
+            return originalObserverMethod != null ? originalObserverMethod.getDeclaringBean() : null;
+        }
+
+        @Override
+        public Set<InjectionPoint> getInjectionPoints()
+        {
+            // with notifyWith the container doesn't call the original method itself, so its parameters are not validated
+            return notifyWith == null && originalObserverMethod instanceof OwbObserverMethod
+                ? ((OwbObserverMethod<?>) originalObserverMethod).getInjectionPoints()
+                : Collections.emptySet();
+        }
+
         @Override
         public Class<?> getBeanClass()
         {
