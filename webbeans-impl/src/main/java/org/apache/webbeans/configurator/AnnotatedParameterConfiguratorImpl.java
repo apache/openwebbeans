@@ -23,6 +23,8 @@ import jakarta.enterprise.inject.spi.configurator.AnnotatedParameterConfigurator
 import java.lang.annotation.Annotation;
 import java.util.function.Predicate;
 
+import org.apache.webbeans.portable.AbstractAnnotated;
+
 public class AnnotatedParameterConfiguratorImpl<T> implements AnnotatedParameterConfigurator<T>
 {
     private final AnnotatedParameter<T> annotatedParameter;
@@ -41,7 +43,15 @@ public class AnnotatedParameterConfiguratorImpl<T> implements AnnotatedParameter
     @Override
     public AnnotatedParameterConfigurator<T> add(Annotation annotation)
     {
-        annotatedParameter.getAnnotations().add(annotation);
+        if (annotatedParameter instanceof AbstractAnnotated)
+        {
+            // also adds the content of a container annotation
+            ((AbstractAnnotated) annotatedParameter).addAnnotation(annotation);
+        }
+        else
+        {
+            annotatedParameter.getAnnotations().add(annotation);
+        }
         return this;
     }
 
