@@ -368,19 +368,9 @@ public class BeanConfiguratorImpl<T> implements BeanConfigurator<T>
     // same as org.apache.webbeans.component.creation.BeanAttributesBuilder#defineQualifiers
     private void updateQualifiers()
     {
-        if (qualifiers.isEmpty())
-        {
-            qualifiers.add(DefaultLiteral.INSTANCE);
-        }
-        else if (qualifiers.size() == 1)
-        {
-            final Class<? extends Annotation> annotationType = qualifiers.iterator().next().annotationType();
-            if (annotationType == Named.class || annotationType == Any.class)
-            {
-                qualifiers.add(DefaultLiteral.INSTANCE);
-            }
-        }
-        else if (qualifiers.size() == 2 && qualifiers.stream().allMatch(it -> it.annotationType() == Named.class))
+        // If a bean does not explicitly declare a qualifier other than @Named or @Any,
+        // the bean has exactly one additional qualifier, of type @Default.
+        if (qualifiers.stream().allMatch(it -> it.annotationType() == Named.class || it.annotationType() == Any.class))
         {
             qualifiers.add(DefaultLiteral.INSTANCE);
         }

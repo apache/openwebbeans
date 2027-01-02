@@ -18,9 +18,11 @@
  */
 package org.apache.webbeans.configurator;
 
+import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.spi.BeanAttributes;
 import jakarta.enterprise.inject.spi.configurator.BeanAttributesConfigurator;
 import jakarta.enterprise.util.TypeLiteral;
+import jakarta.inject.Named;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Type;
 import java.util.Arrays;
@@ -28,6 +30,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import org.apache.webbeans.annotation.AnyLiteral;
+import org.apache.webbeans.annotation.DefaultLiteral;
 import org.apache.webbeans.component.BeanAttributesImpl;
 import org.apache.webbeans.config.WebBeansContext;
 import org.apache.webbeans.util.GenericsUtil;
@@ -123,7 +126,7 @@ public class BeanAttributesConfiguratorImpl<T> implements BeanAttributesConfigur
     {
         for (Annotation qualifier : qualifiers)
         {
-            addQualifiers(qualifier);
+            addQualifier(qualifier);
         }
         return this;
     }
@@ -192,6 +195,13 @@ public class BeanAttributesConfiguratorImpl<T> implements BeanAttributesConfigur
 
     public BeanAttributes<T> getBeanAttributes()
     {
+        // If a bean does not explicitly declare a qualifier other than @Named or @Any,
+        // the bean has exactly one additional qualifier, of type @Default.
+        if (qualifiers.stream().allMatch(it -> it.annotationType() == Named.class || it.annotationType() == Any.class))
+        {
+            qualifiers.add(DefaultLiteral.INSTANCE);
+        }
+
         // make sure we always have an @Any Qualifier as well.
         qualifiers.add(AnyLiteral.INSTANCE);
 
