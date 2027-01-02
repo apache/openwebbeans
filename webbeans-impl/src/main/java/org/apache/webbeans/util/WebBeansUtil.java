@@ -89,6 +89,7 @@ import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.spi.Contextual;
 import jakarta.enterprise.inject.Alternative;
 import jakarta.enterprise.inject.Decorated;
+import jakarta.enterprise.inject.Disposes;
 import jakarta.enterprise.inject.IllegalProductException;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Intercepted;
@@ -819,13 +820,11 @@ public final class WebBeansUtil
             Annotation[] annotationsFromSet = AnnotationUtil.asArray(bean.getQualifiers());
             Method disposal = annotationManager.getDisposalWithGivenAnnotatedMethod(annotatedType, bean.getReturnType(), annotationsFromSet);
 
-            AnnotatedMethod<?> disposalAnnotated;
             GProcessProducerMethod processProducerMethodEvent;
             if(disposal != null)
             {
-                disposalAnnotated = webBeansContext.getAnnotatedElementFactory().newAnnotatedMethod(disposal, annotatedType);
                 processProducerMethodEvent = new GProcessProducerMethod(bean,annotatedMethod,
-                                                                        disposalAnnotated.getParameters().get(0));
+                                                                        getDisposedParameter(annotatedType, disposal));
             }
             else
             {
@@ -839,7 +838,18 @@ public final class WebBeansUtil
         }
     }
 
-
+    private AnnotatedParameter<?> getDisposedParameter(AnnotatedType<?> annotatedType, Method disposal)
+    {
+        // use the methods the disposal got selected from, an extension might have changed the @Disposes
+        for (AnnotatedMethod<?> method : webBeansContext.getAnnotatedElementFactory().getFilteredAnnotatedMethods(annotatedType))
+        {
+            if (method.getJavaMember().equals(disposal) && AnnotationUtil.hasAnnotatedMethodParameterAnnotation(method, Disposes.class))
+            {
+                return AnnotationUtil.getFirstAnnotatedParameter(method, Disposes.class);
+            }
+        }
+        return null;
+    }
 
     public void fireProcessProducerFieldBeanEvent(Map<ProducerFieldBean<?>,AnnotatedField<?>> annotatedFields)
     {
@@ -854,9 +864,9 @@ public final class WebBeansUtil
             {
                 ProducerFieldProducer fieldProducer = ProducerFieldProducer.class.cast(producer);
                 AnnotatedMethod<?> dm = fieldProducer.getDisposerMethod();
-                if (dm != null && dm.getParameters() != null && !dm.getParameters().isEmpty())
+                if (dm != null)
                 {
-                    param = dm.getParameters().iterator().next();
+                    param = AnnotationUtil.getFirstAnnotatedParameter(dm, Disposes.class);
                 }
             }
             GProcessProducerField processProducerFieldEvent = new GProcessProducerField(bean, field, param);
