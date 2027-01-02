@@ -879,6 +879,7 @@ public class InjectionResolver
                             if (AnnotationUtil.isCdiAnnotationEqual(qualifier, annot))
                             {
                                 i++;
+                                break; // repeated qualifiers must not count twice
                             }
                         }
                         else
@@ -886,6 +887,7 @@ public class InjectionResolver
                             if (AnnotationUtil.isCdiAnnotationEqual(at, qualifier, annot))
                             {
                                 i++;
+                                break; // repeated qualifiers must not count twice
                             }
                         }
                     }

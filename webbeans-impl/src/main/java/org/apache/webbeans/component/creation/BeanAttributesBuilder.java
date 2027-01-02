@@ -19,6 +19,7 @@
 package org.apache.webbeans.component.creation;
 
 import java.lang.annotation.Annotation;
+import java.lang.annotation.Repeatable;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
@@ -56,7 +57,6 @@ import org.apache.webbeans.container.ExternalScope;
 import org.apache.webbeans.exception.WebBeansConfigurationException;
 
 import org.apache.webbeans.logger.WebBeansLoggerFacade;
-import org.apache.webbeans.portable.AbstractAnnotated;
 import org.apache.webbeans.util.AnnotationUtil;
 import org.apache.webbeans.util.Asserts;
 import org.apache.webbeans.util.ClassUtil;
@@ -216,7 +216,7 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
             {
                 annotationManager.checkQualifierConditions(annotation);
 
-                if (qualifiedTypes.contains(annotation.annotationType()) && !isRepetable(annotated, annotation))
+                if (qualifiedTypes.contains(annotation.annotationType()) && !isRepeatable(annotation))
                 {
                     continue;
                 }
@@ -271,12 +271,9 @@ public abstract class BeanAttributesBuilder<T, A extends Annotated>
         
     }
 
-    // we don't want to do the getRepeatableMethod() logic *again* if we can but we can need for custom AT
-    private boolean isRepetable(Annotated annotated, Annotation annotation)
+    private boolean isRepeatable(Annotation annotation)
     {
-        return AbstractAnnotated.class.isInstance(annotated) ?
-                AbstractAnnotated.class.cast(annotated).getRepeatables().contains(annotation.annotationType()) :
-                webBeansContext.getAnnotationManager().getRepeatableMethod(annotation.annotationType()).isPresent();
+        return annotation.annotationType().isAnnotationPresent(Repeatable.class);
     }
 
     /**
